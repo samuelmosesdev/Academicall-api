@@ -12,6 +12,7 @@
  *    100 MB per student. Bytes are AES-256-GCM encrypted before they touch
  *    the database and are only served back to the owner with a vault token.
  */
+import type { Prisma } from "@prisma/client";
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import bcrypt from "bcryptjs";
@@ -19,11 +20,17 @@ import jwt from "jsonwebtoken";
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomInt } from "crypto";
 import { prisma } from "../lib/prisma";
 import { sendEmail } from "../lib/email";
+import { jwtSecret } from "../lib/env";
 
 const MB = 1024 * 1024;
+function positiveMb(name: string, fallback: number) {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isFinite(value) || value <= 0 || !Number.isSafeInteger(Math.floor(value * MB))) throw new Error(`${name} must be a positive finite size in MB`);
+  return Math.floor(value * MB);
+}
 export const VAULT_LIMITS = {
-  maxFileBytes: Number(process.env.VAULT_MAX_FILE_MB || 5) * MB,
-  quotaBytes: Number(process.env.VAULT_QUOTA_MB || 100) * MB,
+  maxFileBytes: positiveMb("VAULT_MAX_FILE_MB", 5),
+  quotaBytes: positiveMb("VAULT_QUOTA_MB", 100),
   maxFolders: 30,
   maxFiles: 500,
   maxAttempts: 5,
@@ -64,7 +71,7 @@ function vaultKey(): Buffer {
   if (process.env.NODE_ENV === "production") {
     throw new HttpError(503, "The vault isn't configured yet. Set VAULT_ENCRYPTION_KEY on the API.", "vault_unconfigured");
   }
-  cachedKey = createHash("sha256").update(`dev-vault:${process.env.JWT_SECRET || "dev-secret"}`).digest();
+  cachedKey = createHash("sha256").update(`dev-vault:${jwtSecret()}`).digest();
   return cachedKey;
 }
 export function encrypt(plain: Buffer, aad: string) {
@@ -106,7 +113,7 @@ function assertStrongPin(pin: string) {
   const weak = new Set(["000000", "111111", "222222", "333333", "444444", "555555", "666666", "777777", "888888", "999999", "123456", "654321", "123123", "121212", "112233", "012345", "543210"]);
   if (weak.has(pin)) throw new HttpError(400, "That PIN is too easy to guess. Pick 6 digits that aren't a pattern.");
 }
-const tokenSecret = () => `${process.env.JWT_SECRET || "dev-secret"}:vault`;
+const tokenSecret = () => `${jwtSecret()}:vault`;
 function issueToken(userId: string, pinSetAt: Date) {
   const token = jwt.sign({ sub: userId, typ: "vault", pv: pinSetAt.getTime() }, tokenSecret(), { expiresIn: VAULT_LIMITS.tokenTtlSec });
   return { vaultToken: token, expiresIn: VAULT_LIMITS.tokenTtlSec };
@@ -131,8 +138,8 @@ export async function requireVault(req: Request, res: Response, next: NextFuncti
   } catch (err) { fail(res, err); }
 }
 
-async function usage(userId: string) {
-  const agg = await prisma.vaultFile.aggregate({ where: { userId, deletedAt: null }, _sum: { size: true }, _count: true });
+async function usage(userId: string, db: Pick<Prisma.TransactionClient, "vaultFile"> = prisma) {
+  const agg = await db.vaultFile.aggregate({ where: { userId, deletedAt: null }, _sum: { size: true }, _count: true });
   return { bytes: agg._sum.size || 0, files: agg._count, quotaBytes: VAULT_LIMITS.quotaBytes, maxFileBytes: VAULT_LIMITS.maxFileBytes };
 }
 
@@ -325,17 +332,23 @@ export const uploadFile = handle(async (req, res) => {
   if (buf.length > VAULT_LIMITS.maxFileBytes) throw new HttpError(413, `Files must be ${Math.round(VAULT_LIMITS.maxFileBytes / MB)} MB or smaller`, "too_large");
   const type = sniff(buf);
   if (!type) throw new HttpError(415, "Only photos (JPG, PNG, WEBP) and PDFs can go in the vault", "bad_type");
-  const u = await usage(userId);
-  if (u.files >= VAULT_LIMITS.maxFiles) throw new HttpError(400, `Your vault holds up to ${VAULT_LIMITS.maxFiles} files`);
-  if (u.bytes + buf.length > VAULT_LIMITS.quotaBytes) throw new HttpError(413, `Your vault is full (${Math.round(VAULT_LIMITS.quotaBytes / MB)} MB). Delete something to make room.`, "quota");
   const name = cleanName(String(req.headers["x-file-name"] || ""), type.ext);
   const id = randomUUIDv4();
   const enc = encrypt(buf, `${userId}:${id}`);
-  const file = await prisma.vaultFile.create({
-    data: { id, userId, folderId: f.id, name, kind: type.kind, mimeType: type.mime, size: buf.length, iv: enc.iv, authTag: enc.authTag, data: enc.data },
-    select: fileSelect,
+  const { file, u } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${userId}`}))`;
+    const u = await usage(userId, tx);
+    if (u.files >= VAULT_LIMITS.maxFiles) throw new HttpError(400, `Your vault holds up to ${VAULT_LIMITS.maxFiles} files`);
+    if (u.bytes + buf.length > VAULT_LIMITS.quotaBytes) throw new HttpError(413, "Your vault is full. Delete something to make room.", "quota");
+    const folder = await tx.vaultFolder.findFirst({ where: { id: f.id, userId, deletedAt: null } });
+    if (!folder) throw new HttpError(404, "Folder not found");
+    const file = await tx.vaultFile.create({
+      data: { id, userId, folderId: f.id, name, kind: type.kind, mimeType: type.mime, size: buf.length, iv: enc.iv, authTag: enc.authTag, data: enc.data },
+      select: fileSelect,
+    });
+    await tx.vaultFolder.update({ where: { id: f.id }, data: { updatedAt: new Date() } });
+    return { file, u };
   });
-  await prisma.vaultFolder.update({ where: { id: f.id }, data: { updatedAt: new Date() } });
   res.status(201).json({ file, usage: { ...u, bytes: u.bytes + buf.length, files: u.files + 1 } });
 });
 

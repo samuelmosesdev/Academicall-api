@@ -4,11 +4,13 @@ import { prisma } from "../lib/prisma";
 import { DEFAULT_INSTITUTION_ID } from "../lib/scope";
 import { hid } from "../lib/institutionSeed";
 
+import { viewerFrom } from "../lib/features";
+
 const treeCache = new Map<string, { at: number; value: unknown }>();
 const TREE_TTL_MS = 10 * 60 * 1000;
 
 export function invalidateInstitutionCache(id?: string) {
-  if (id) treeCache.delete(id);
+  if (id) { treeCache.delete(`${id}:public`); treeCache.delete(`${id}:admin`); }
   else treeCache.clear();
 }
 
@@ -77,25 +79,28 @@ export async function getInstitution(req: Request, res: Response) {
 /** GET /institutions/:id/tree — faculties → departments → programmes for one institution. */
 export async function getInstitutionTree(req: Request, res: Response) {
   const id = String(req.params.id);
-  const cached = treeCache.get(id);
+  const admin = (await viewerFrom(req))?.role === "admin";
+  const cacheKey = `${id}:${admin ? "admin" : "public"}`;
+  const cacheControl = admin ? "private, no-store" : "public, max-age=300";
+  const cached = treeCache.get(cacheKey);
   if (cached && Date.now() - cached.at < TREE_TTL_MS) {
-    res.set("Cache-Control", "public, max-age=300");
+    res.set("Cache-Control", cacheControl);
     return res.json(cached.value);
   }
   const institution = await prisma.institution.findUnique({ where: { id }, select: instSelect });
   if (!institution) return res.status(404).json({ error: "Institution not found" });
   const faculties = await prisma.faculty.findMany({
-    where: { institutionId: id, active: true },
+    where: { institutionId: id, ...(admin ? {} : { active: true }) },
     orderBy: { name: "asc" },
     select: {
       id: true, name: true, kind: true,
       departments: {
-        where: { active: true },
+        where: admin ? {} : { active: true },
         orderBy: { name: "asc" },
         select: {
           id: true, name: true, derived: true,
           programs: {
-            where: { active: true },
+            where: admin ? {} : { active: true },
             orderBy: { name: "asc" },
             select: { id: true, name: true, status: true, duration: true, award: true },
           },
@@ -109,14 +114,25 @@ export async function getInstitutionTree(req: Request, res: Response) {
     const order = ((setting?.value as any)?.faculties || []).map((f: any) => String(f?.name || ""));
     if (order.length) faculties.sort((a, b) => (order.indexOf(a.name) + 1 || 999) - (order.indexOf(b.name) + 1 || 999));
   }
+  const derivedDepartments = faculties.length > 0 && faculties.every((f) => f.departments.every((d) => d.derived));
+  let hiddenDepartmentCount = 0;
+  const placeholder = /^(department|unknown|unspecified|not available|n\/?a|tbd|placeholder|select(?: a)? department|others?|[-—.]+)$/i;
+  if (!admin) {
+    for (const faculty of faculties) {
+      const before = faculty.departments.length;
+      faculty.departments = faculty.departments.filter((d) => !d.derived && d.name.trim() && !placeholder.test(d.name.trim()) && d.programs.length > 0);
+      hiddenDepartmentCount += before - faculty.departments.length;
+    }
+  }
   const value = {
     institution,
-    faculties,
+    faculties: admin ? faculties : faculties.filter((f) => f.departments.length > 0),
+    hiddenDepartmentCount,
     // tells the client this institution's departments are placeholders named after programmes
-    derivedDepartments: faculties.length > 0 && faculties.every((f) => f.departments.every((d) => d.derived)),
+    derivedDepartments,
   };
-  treeCache.set(id, { at: Date.now(), value });
-  res.set("Cache-Control", "public, max-age=300");
+  treeCache.set(cacheKey, { at: Date.now(), value });
+  res.set("Cache-Control", cacheControl);
   res.json(value);
 }
 

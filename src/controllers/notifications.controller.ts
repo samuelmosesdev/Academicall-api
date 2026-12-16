@@ -1,6 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
+import { pushConfigured } from "../lib/push";
 
 const staffRoles = ["admin", "alphaAgent", "agent"];
 
@@ -182,18 +183,35 @@ export async function createNotification(req: Request, res: Response) {
   }
 }
 
-const tokenSchema = z.object({ token: z.string().min(1), uid: z.string().optional(), platform: z.string().optional() });
+const tokenSchema = z.object({
+  token: z.string().min(20).max(4096),
+  uid: z.string().optional(),
+  platform: z.enum(["android", "ios", "web"]).default("web"),
+});
 
 export async function registerDeviceToken(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
+  if (!pushConfigured()) return res.json({ ok: true, pushReady: false });
   const body = tokenSchema.parse(req.body);
+  await prisma.deviceToken.upsert({
+    where: { token: body.token },
+    create: { token: body.token, platform: body.platform, userId: req.user.id },
+    update: { userId: req.user.id, platform: body.platform, lastSeenAt: new Date() },
+  });
   await prisma.user.update({ where: { id: req.user.id }, data: { deviceToken: body.token, fcmToken: body.token } });
-  res.json({ ok: true });
+  res.json({ ok: true, pushReady: pushConfigured() });
 }
 
 export async function removeDeviceToken(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
-  await prisma.user.update({ where: { id: req.user.id }, data: { deviceToken: null, fcmToken: null } });
+  const token = String(req.body?.token || req.query.token || "");
+  if (token) {
+    await prisma.deviceToken.deleteMany({ where: { token, userId: req.user.id } });
+    await prisma.user.updateMany({
+      where: { id: req.user.id, OR: [{ deviceToken: token }, { fcmToken: token }] },
+      data: { deviceToken: null, fcmToken: null },
+    });
+  }
   res.json({ ok: true });
 }
 

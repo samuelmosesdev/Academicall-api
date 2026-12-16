@@ -12,6 +12,8 @@
  */
 import { Response } from "express";
 import { prisma } from "./prisma";
+import { createRealtimeBus } from "./realtimeBus";
+import { invalidateAuth, onAuthWriteComplete } from "./authCache";
 
 export interface RealtimeEvent {
   type: string; // e.g. "group.message", "programme.post"
@@ -71,7 +73,7 @@ function write(client: Client, event: RealtimeEvent) {
 }
 
 /** Push to every open connection of these users. */
-export function publishToUsers(userIds: Iterable<string>, event: RealtimeEvent) {
+function deliverToUsers(userIds: Iterable<string>, event: RealtimeEvent) {
   for (const userId of new Set(userIds)) {
     const ids = byUser.get(userId);
     if (!ids) continue;
@@ -83,7 +85,7 @@ export function publishToUsers(userIds: Iterable<string>, event: RealtimeEvent) 
 }
 
 /** Push to connections whose user belongs to this programme scope (institution + programme). */
-export function publishToScope(scopeKey: string, event: RealtimeEvent) {
+function deliverToScope(scopeKey: string, event: RealtimeEvent) {
   for (const client of clients.values()) {
     if (client.scopes.has(scopeKey)) write(client, event);
   }
@@ -95,10 +97,26 @@ export async function publishToGroup(groupId: string, event: RealtimeEvent, extr
     where: { groupId, status: "active" },
     select: { userId: true },
   });
-  const ids = members.map((m) => m.userId).filter((id) => byUser.has(id));
+  const ids = members.map((m) => m.userId);
   publishToUsers([...ids, ...extraUserIds], event);
 }
 
 export function connectionCount() {
   return clients.size;
 }
+
+const bus = createRealtimeBus();
+bus.subscribe((message) => {
+  if ("authInvalidated" in message) invalidateAuth();
+  else if ("users" in message) deliverToUsers(message.users, message.event);
+  else deliverToScope(message.scope, message.event);
+});
+onAuthWriteComplete(() => { void bus.publish({ authInvalidated: true }); });
+
+export function publishToUsers(userIds: Iterable<string>, event: RealtimeEvent) {
+  void bus.publish({ users: [...new Set(userIds)], event });
+}
+export function publishToScope(scopeKey: string, event: RealtimeEvent) {
+  void bus.publish({ scope: scopeKey, event });
+}
+export function closeRealtime() { bus.close(); }

@@ -36,6 +36,7 @@ import * as utmeAdminCtrl from "../controllers/utmeAdmin.controller";
 import * as featuresCtrl from "../controllers/features.controller";
 import { featureGate, maintenanceGate } from "../lib/features";
 import { premiumGate } from "../lib/billing";
+import { missingRequiredEnv } from "../lib/env";
 import * as billingCtrl from "../controllers/billing.controller";
 import * as securityCtrl from "../controllers/security.controller";
 import * as meCtrl from "../controllers/me.controller";
@@ -304,6 +305,7 @@ router.get("/health", async (_req, res) => {
     db,
     dbMs,
     totalMs: Date.now() - started,
+    missingEnv: missingRequiredEnv(),
   };
 
   res.status(db === "error" ? 503 : 200).json(payload);

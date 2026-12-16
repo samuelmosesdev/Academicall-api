@@ -1,3 +1,4 @@
+import { handle } from "../lib/http";
 import { activatePlan } from "../lib/billing";
 import { Request, Response } from "express";
 import crypto from "node:crypto";
@@ -32,85 +33,7 @@ function verifyPaystackSignature(rawBody: Buffer | undefined, signature: unknown
   }
 }
 
-function extractEmail(eventData: any): string {
-  const d = eventData || {};
-  return (
-    d.customer?.email ||
-    d.email ||
-    d.authorization?.email ||
-    d.metadata?.email ||
-    d.metadata?.customer_email ||
-    ""
-  )
-    .toString()
-    .trim()
-    .toLowerCase();
-}
-
-function extractUserId(eventData: any): string {
-  const m = eventData?.metadata || {};
-  return (m.userId || m.user_id || m.uid || "").toString().trim();
-}
-
-function extractPlanId(eventData: any): string {
-  const m = eventData?.metadata || {};
-  const ref = (eventData?.reference || "").toString().toLowerCase();
-  if (m.planId || m.plan_id) return String(m.planId || m.plan_id);
-  if (ref.includes("weekly")) return "weekly";
-  if (ref.includes("monthly")) return "monthly";
-  if (ref.includes("annual") || ref.includes("year")) return "annual";
-  return "annual";
-}
-
-async function activatePro({
-  userId,
-  email,
-  planId,
-  reference,
-  amount,
-  days,
-}: {
-  userId: string;
-  email: string;
-  planId: string;
-  reference: string | null;
-  amount: number | null;
-  days?: number | null;
-}) {
-  let uid = userId;
-
-  if (!uid && email) {
-    const user = await prisma.user.findFirst({ where: { email } });
-    if (!user) {
-      await prisma.paymentOrphan.create({
-        data: { reference, reason: "no_user_for_email", data: { email, planId, amount } },
-      });
-      return { ok: false, reason: "no_user_for_email", email };
-    }
-    uid = user.id;
-  }
-
-  if (!uid) {
-    await prisma.paymentOrphan.create({
-      data: { reference, reason: "missing_user", data: { email, planId, amount } },
-    });
-    return { ok: false, reason: "missing_user" };
-  }
-
-  await activatePlan({
-    userId: uid,
-    planId: planId || "annual",
-    reference,
-    amountNaira: amount != null ? Math.round(amount) : null,
-    days,
-    source: "paystack_webhook",
-    email,
-  });
-
-  return { ok: true, userId: uid, email, planId };
-}
-
-export async function paystackWebhook(req: Request, res: Response) {
+export const paystackWebhook = handle(async (req: Request, res: Response) => {
   if (req.method !== "POST") {
     res.status(405).send("Method Not Allowed");
     return;
@@ -135,42 +58,44 @@ export async function paystackWebhook(req: Request, res: Response) {
   const eventType = event.event;
   const data = event.data || {};
 
-  if (eventType !== "charge.success" && eventType !== "subscription.create") {
+  // Subscription creation is not proof that a charge was paid.
+  if (eventType !== "charge.success") {
     res.status(200).json({ received: true, handled: false, event: eventType });
     return;
   }
-
-  const reference: string | null = data.reference || data.subscription_code || null;
+  const reference = typeof data.reference === "string" ? data.reference : "";
   const existing = reference ? await prisma.payment.findUnique({ where: { reference } }) : null;
-  if (reference) {
-    if (existing?.status === "success") {
-      res.status(200).json({ received: true, duplicate: true, reference });
-      return;
-    }
+  // Only server-created checkouts carry trusted price, owner, plan and duration.
+  if (!existing || !existing.userId) {
+    res.status(400).json({ received: true, error: "Unknown checkout reference" });
+    return;
   }
-
-  const email = extractEmail(data);
-  const eventUserId = extractUserId(data);
-  if (existing?.userId && eventUserId && existing.userId !== eventUserId) {
-    console.error("Paystack reference user mismatch:", reference);
+  const eventUserId = String(data.metadata?.userId || "");
+  if (eventUserId && existing.userId !== eventUserId) {
     res.status(400).json({ received: true, error: "Payment account mismatch" });
     return;
   }
-  const userId = existing?.userId || eventUserId;
-  const planId = existing?.plan || extractPlanId(data);
+  const email = String(data.customer?.email || "");
+  const userId = existing.userId;
+  const planId = existing.plan || "annual";
   const amount = typeof data.amount === "number" ? data.amount / 100 : null;
 
   try {
-    if (existing && (Math.round(amount || 0) !== Number(existing.amount || 0) || (existing.currency && data.currency !== existing.currency))) {
+    if (!Number.isSafeInteger(data.amount) || data.amount <= 0 || data.amount !== Number(existing.amount || 0) * 100 || data.currency !== existing.currency) {
       console.error("Paystack payment details mismatch:", reference);
       res.status(400).json({ received: true, error: "Payment details mismatch" });
       return;
     }
+    if (existing.status === "success") {
+      res.status(200).json({ received: true, duplicate: true, reference });
+      return;
+    }
     const paymentMeta = existing?.meta as { days?: number } | null;
-    const result = await activatePro({ userId, email, planId, reference, amount, days: paymentMeta?.days });
+    await activatePlan({ userId, planId, reference, amountNaira: amount, days: paymentMeta?.days, source: "paystack_webhook", email });
+    const result = { ok: true, userId, email, planId };
     res.status(200).json({ received: true, ...result });
   } catch (err) {
     console.error("Paystack webhook processing failed:", err);
     res.status(500).json({ received: true, error: "Processing failed" });
   }
-}
+});

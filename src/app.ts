@@ -97,8 +97,10 @@ app.use(
     _next: express.NextFunction
   ) => {
     console.error(err);
-    res.status(err.status || 500).json({
-      error: err.message || "Internal server error",
+    const status = err.status || 500;
+    const hideDetail = status >= 500 && !err.status && process.env.NODE_ENV === "production";
+    res.status(status).json({
+      error: hideDetail ? "Internal server error" : err.message || "Internal server error",
     });
   }
 );

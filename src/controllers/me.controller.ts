@@ -16,6 +16,7 @@ const me = (req: any) => req.user!.id as string;
 
 /** POST /me/devices { token, platform, appVersion } */
 export const registerDevice = handle(async (req, res) => {
+  if (!pushConfigured()) return res.json({ ok: true, pushReady: false });
   const b = z.object({ token: z.string().min(20).max(4096), platform: z.enum(["android", "ios", "web"]), appVersion: z.string().max(40).optional() }).parse(req.body);
   await prisma.deviceToken.upsert({
     where: { token: b.token },
@@ -30,7 +31,13 @@ export const registerDevice = handle(async (req, res) => {
 /** DELETE /me/devices { token } — on sign-out, so the next person on this phone doesn't get your alerts. */
 export const removeDevice = handle(async (req, res) => {
   const token = String(req.body?.token || req.query.token || "");
-  if (token) await prisma.deviceToken.deleteMany({ where: { token, userId: me(req) } });
+  if (token) {
+    await prisma.deviceToken.deleteMany({ where: { token, userId: me(req) } });
+    await prisma.user.updateMany({
+      where: { id: me(req), OR: [{ fcmToken: token }, { deviceToken: token }] },
+      data: { fcmToken: null, deviceToken: null },
+    });
+  }
   res.json({ ok: true });
 });
 

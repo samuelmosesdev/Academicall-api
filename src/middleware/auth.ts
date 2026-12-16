@@ -4,6 +4,9 @@ import { prisma } from "../lib/prisma";
 import { Role } from "@prisma/client";
 import { effectiveCaps, requireCap } from "../lib/access";
 import { needsTwoFactorSetup, sessionIsLive } from "../lib/security";
+import { jwtSecret } from "../lib/env";
+
+import { cachedAuthUser } from "../lib/authCache";
 
 interface JwtPayload {
   sub: string;
@@ -46,12 +49,12 @@ export async function authenticate(
   try {
     let decoded: JwtPayload;
     try {
-      decoded = jwt.verify(token, process.env.JWT_SECRET || "dev-secret") as JwtPayload;
+      decoded = jwt.verify(token, jwtSecret()) as JwtPayload;
     } catch {
       return res.status(401).json({ error: "Invalid or expired token" });
     }
 
-    const user = await prisma.user.findUnique({ where: { id: decoded.sub } });
+    const user = await cachedAuthUser(decoded.sub, () => prisma.user.findUnique({ where: { id: decoded.sub } }));
     if (!user || user.status !== "active") {
       return res.status(401).json({ error: "User not found or inactive" });
     }

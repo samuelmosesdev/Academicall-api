@@ -1,7 +1,7 @@
 {
   "name": "academicall-api",
   "version": "1.0.0",
-  "description": "API-first backend for Academicall / UofA Readers — PostgreSQL + Express + Prisma",
+  "description": "API-first backend for Academicall / UofA Readers \u2014 PostgreSQL + Express + Prisma",
   "main": "dist/server.js",
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/server.ts",
@@ -17,7 +17,9 @@
     "data:institutions": "python3 scripts/build-institutions-data.py",
     "test:integration": "npm run build && node tests/integration.test.mjs",
     "test:local": "cross-env-shell DATABASE_URL=postgresql://postgres:test@127.0.0.1:55432/academicall_test \"npx prisma migrate deploy && npm run db:seed:institutions && npm run db:seed:curricula && npm run test:integration\"",
-    "db:seed:curricula": "ts-node src/scripts/seedCurricula.ts"
+    "db:seed:curricula": "ts-node src/scripts/seedCurricula.ts",
+    "test:smoke": "npm run build && node --test --test-concurrency=1 tests/smoke.test.mjs tests/realtime.test.cjs",
+    "security:rekey-two-factor": "node scripts/rekey-two-factor.mjs"
   },
   "keywords": [
     "api",
@@ -41,6 +43,7 @@
     "express-rate-limit": "^8.7.3",
     "google-auth-library": "^11.0.2",
     "helmet": "^8.0.0",
+    "ioredis": "^6.2.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
     "prisma": "^6.5.0",
@@ -60,5 +63,8 @@
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
     "typescript": "^5.8.2"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

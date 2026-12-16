@@ -13,13 +13,18 @@
 import { Request } from "express";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt } from "crypto";
+import { createHash, createHmac, randomBytes, randomInt } from "crypto";
 import { Role } from "@prisma/client";
 import { prisma } from "./prisma";
 import { isStaffRole } from "./access";
 import { sendEmail } from "./email";
+import { jwtSecret } from "./env";
 
-const SECRET = () => process.env.JWT_SECRET || "dev-secret";
+import { invalidateAuth, onAuthInvalidated, authCacheEnabled } from "./authCache";
+import { openSecret, sealSecret } from "./twoFactorCipher";
+export { openSecret, sealSecret } from "./twoFactorCipher";
+
+const SECRET = () => jwtSecret();
 
 // ── Settings ────────────────────────────────────────────────────────────────
 export type SecuritySettings = { requireStaff2fa: boolean; at?: string; by?: string | null; byName?: string | null };
@@ -67,16 +72,19 @@ export async function issueSession(user: TokenUser, req: Request, method: "passw
 
 /** Session check cache so authenticate() doesn't hit the DB on every call. */
 const sessionCache = new Map<string, { at: number; ok: boolean; seen: number }>();
+let sessionGeneration = 0;
+onAuthInvalidated(() => { sessionGeneration++; sessionCache.clear(); });
 const SESSION_TTL = 30_000;
 const TOUCH_EVERY = 5 * 60_000;
 
 export async function sessionIsLive(sid: string) {
   const hit = sessionCache.get(sid);
   const now = Date.now();
-  if (hit && now - hit.at < SESSION_TTL) return hit.ok;
+  if (authCacheEnabled() && hit && now - hit.at < SESSION_TTL) return hit.ok;
+  const version = sessionGeneration;
   const s = await prisma.userSession.findUnique({ where: { id: sid }, select: { revokedAt: true, lastSeenAt: true } });
   const ok = !!s && !s.revokedAt;
-  sessionCache.set(sid, { at: now, ok, seen: s?.lastSeenAt?.getTime() || 0 });
+  if (authCacheEnabled() && version === sessionGeneration) sessionCache.set(sid, { at: now, ok, seen: s?.lastSeenAt?.getTime() || 0 });
   if (ok && s && now - s.lastSeenAt.getTime() > TOUCH_EVERY) {
     prisma.userSession.update({ where: { id: sid }, data: { lastSeenAt: new Date() } }).catch(() => {});
   }
@@ -86,6 +94,7 @@ export async function sessionIsLive(sid: string) {
 
 export function forgetSession(sid: string) {
   sessionCache.delete(sid);
+  invalidateAuth();
 }
 
 export async function revokeSessions(userId: string, opts: { except?: string | null; only?: string | null } = {}) {
@@ -110,22 +119,6 @@ export async function logLogin(req: Request, entry: { userId?: string | null; em
 }
 
 // ── Secrets at rest ─────────────────────────────────────────────────────────
-function key() {
-  return createHash("sha256").update(`2fa:${process.env.TWO_FACTOR_KEY || SECRET()}`).digest();
-}
-export function sealSecret(plain: string) {
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", key(), iv);
-  const enc = Buffer.concat([c.update(plain, "utf8"), c.final()]);
-  return [iv.toString("base64"), c.getAuthTag().toString("base64"), enc.toString("base64")].join(".");
-}
-export function openSecret(sealed: string) {
-  const [iv, tag, enc] = sealed.split(".");
-  const d = createDecipheriv("aes-256-gcm", key(), Buffer.from(iv, "base64"));
-  d.setAuthTag(Buffer.from(tag, "base64"));
-  return Buffer.concat([d.update(Buffer.from(enc, "base64")), d.final()]).toString("utf8");
-}
-
 // ── TOTP (authenticator apps) ───────────────────────────────────────────────
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export function base32Encode(buf: Buffer) {

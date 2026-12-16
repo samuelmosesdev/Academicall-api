@@ -16,7 +16,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { audit } from "../lib/audit";
 import { hasCap } from "../lib/access";
-import { decrypt, purgeVaultTrash, VAULT_TRASH_DAYS } from "./vault.controller";
+import { decrypt, purgeVaultTrash, VAULT_TRASH_DAYS, VAULT_LIMITS, vaultUsage } from "./vault.controller";
 
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -236,13 +236,19 @@ export const restoreVaultFile = handle(async (req, res) => {
   const file = await prisma.vaultFile.findUnique({ where: { id: String(req.params.id) }, include: { folder: true } });
   if (!file) throw new HttpError(404, "File not found");
   if (!file.deletedAt) throw new HttpError(400, "That file isn't deleted");
-  if (file.folder.deletedAt) {
-    // Bring the folder back too, under its old name if it's free.
-    const base = file.folder.originalName || file.folder.name;
-    const clash = await prisma.vaultFolder.findFirst({ where: { userId: file.userId, deletedAt: null, name: { equals: base, mode: "insensitive" } } });
-    await prisma.vaultFolder.update({ where: { id: file.folderId }, data: { deletedAt: null, name: clash ? `${base} (restored)`.slice(0, 48) : base, originalName: null } });
-  }
-  await prisma.vaultFile.update({ where: { id: file.id }, data: { deletedAt: null, deletedById: null } });
+  await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`vault:${file.userId}`}))`;
+    const current = await tx.vaultFile.findUnique({ where: { id: file.id } });
+    if (!current?.deletedAt) throw new HttpError(400, "That file isn't deleted");
+    const u = await vaultUsage(file.userId, tx);
+    if (file.size > VAULT_LIMITS.maxFileBytes || u.bytes + file.size > VAULT_LIMITS.quotaBytes || u.files >= VAULT_LIMITS.maxFiles) throw new HttpError(413, "Vault limits would be exceeded by restoring this file");
+    if (file.folder.deletedAt) {
+      const base = file.folder.originalName || file.folder.name;
+      const clash = await tx.vaultFolder.findFirst({ where: { userId: file.userId, deletedAt: null, name: { equals: base, mode: "insensitive" } } });
+      await tx.vaultFolder.update({ where: { id: file.folderId }, data: { deletedAt: null, name: clash ? `${base} (restored)`.slice(0, 48) : base, originalName: null } });
+    }
+    await tx.vaultFile.update({ where: { id: file.id }, data: { deletedAt: null, deletedById: null } });
+  });
   await prisma.notification.create({
     data: { userId: file.userId, createdById: req.user!.id, type: "system", title: "A file was restored to your vault", body: `“${file.name}” is back in your Academicall Vault.`, data: { link: "/dashboard/vault" } },
   }).catch(() => {});

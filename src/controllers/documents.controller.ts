@@ -3,7 +3,6 @@ import { z } from "zod";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { publishToScope } from "../lib/realtime";
-import { fanOutMaterial, normCode } from "../lib/courseFolders";
 import { DEFAULT_INSTITUTION_ID, institutionOf, norm, normLevel, programmeScope, programmeScopeKey } from "../lib/scope";
 import { hasCap } from "../lib/access";
 import { MY_MATERIALS_LIMITS, personalUploadAccess } from "./myMaterials.controller";
@@ -133,8 +132,6 @@ const createSchema = z.object({
   fileUrl: z.string().url().optional().nullable(),
   thumbnailUrl: z.string().url().optional().nullable(),
   courseId: z.string().min(1).optional().nullable(),
-  courseCode: z.string().trim().max(20).optional().nullable(),
-  courseTitle: z.string().trim().max(200).optional().nullable(),
   source: z.string().optional(),
   fileName: z.string().optional().nullable(),
   fileSize: z.number().int().nonnegative().optional().nullable(),
@@ -262,6 +259,7 @@ export async function createDocument(req: Request, res: Response) {
     if (!uploader) return res.status(401).json({ error: "User not found" });
     if (isPersonalUpload) {
       const access = await personalUploadAccess(req.user.id, req.user.role);
+      if (access.featureOff) return res.status(403).json({ error: "Library uploads are not available.", code: "feature_off", feature: "materialUploads", upgrade: { path: "/dashboard/upgrade" } });
       if (!access.allowed) {
         return res.status(402).json({ error: "Uploading your own materials is a premium feature.", code: "premium_required", feature: "materialUploads" });
       }
@@ -315,27 +313,16 @@ export async function createDocument(req: Request, res: Response) {
           where: { id: body.courseId },
           select: { department: true, level: true },
         });
-        // The course is fine if it is on the Course Rep's own course list, or belongs to their programme and level.
-        const onOwnList = await prisma.enrollment.findFirst({ where: { userId: req.user.id, courseId: body.courseId }, select: { id: true } });
         if (
-          !onOwnList && (
-            !course ||
-            normalizeScope(course.department) !== normalizeScope(assignedProgram) ||
-            !levelsMatch(course.level, level)
-          )
+          !course ||
+          normalizeScope(course.department) !== normalizeScope(assignedProgram) ||
+          !levelsMatch(course.level, level)
         ) {
           return res.status(403).json({ error: "Course Reps can only attach materials to courses in their assigned program and level" });
         }
       }
     }
     const { program: requestedProgram, folderId: _folderId, ...documentBody } = body;
-    // Keep the course code on the material (a catalogue course supplies its own).
-    if (body.courseId && !isPersonalUpload) {
-      const c = await prisma.course.findUnique({ where: { id: body.courseId }, select: { code: true, title: true } });
-      documentBody.courseCode = c?.code ?? documentBody.courseCode ?? null;
-      documentBody.courseTitle = c?.title ?? documentBody.courseTitle ?? null;
-    }
-    if (documentBody.courseCode) documentBody.courseCode = normCode(documentBody.courseCode);
     const status = isPersonalUpload || isCourseRep
       ? "approved"
       : body.status || (staff || uploader.autoPublish ? "approved" : "pending");
@@ -366,10 +353,6 @@ export async function createDocument(req: Request, res: Response) {
     });
     broadcastMaterial(document, "created");
     res.status(201).json({ document });
-    // A Course Rep's material with a course code lands in each student's folder for that course.
-    if (document.source === "courseRep" && document.status === "approved") {
-      void fanOutMaterial(document.id).catch((err) => console.error("[course-folders] fan-out failed", err));
-    }
   } catch (err) {
     if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors });
     console.error(err);

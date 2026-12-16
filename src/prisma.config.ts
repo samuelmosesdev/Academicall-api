@@ -1,9 +1,3 @@
-import 'dotenv/config';
-import { defineConfig, env } from 'prisma/config';
-
-export default defineConfig({
-  schema: './prisma/schema.prisma',
-  datasource: {
-    url: env('postgresql://academicall:academicall_secret@localhost:5432/academicall?schema=public'),
-  },
-});
+// Prisma CLI uses prisma/schema.prisma from the API root.
+// This file is also compiled by tsc; never embed a database URL here.
+export {};

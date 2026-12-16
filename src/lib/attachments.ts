@@ -1,10 +1,10 @@
 /**
  * Server-side validation for files shared in study groups.
  *
- * Files are uploaded straight from the device to Cloudinary (so large files never
+ * Files are uploaded straight from the device to configured storage (so large files never
  * pass through, or slow down, this API). Before a message that references a file
  * is accepted, the API checks the file itself:
- *   1. the URL is on our own Cloudinary cloud (or an allowed origin),
+ *   1. the URL is on our configured R2 or explicit attachment origin,
  *   2. its real size (HEAD Content-Length) is within the limit for its kind,
  *   3. its first bytes match an allowed file signature (PDF, Office, image, video),
  *      so a renamed .exe or HTML page is rejected whatever its extension says.
@@ -63,8 +63,9 @@ export function extensionOf(name?: string | null) {
 
 function allowedOrigin(url: URL) {
   const custom = (process.env.ATTACHMENT_ALLOWED_ORIGINS || "")
-    .split(",").map((s) => s.trim()).filter(Boolean);
-  if (url.protocol === "https:" && custom.some((origin) => url.origin === origin)) return true;
+    .split(",").map((s) => { try { return new URL(s.trim()).origin; } catch { return ""; } }).filter(Boolean);
+  const localTest = process.env.NODE_ENV !== "production" && url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
+  if ((url.protocol === "https:" || localTest) && custom.includes(url.origin)) return true;
   const r2Origin = process.env.R2_PUBLIC_BASE_URL;
   if (url.protocol === "https:" && r2Origin) {
     try {
@@ -73,10 +74,7 @@ function allowedOrigin(url: URL) {
       return false;
     }
   }
-  if (url.protocol !== "https:" || url.hostname !== "res.cloudinary.com") return false;
-  const cloud = process.env.CLOUDINARY_CLOUD_NAME;
-  if (!cloud) return true; // not configured: any Cloudinary cloud (documented; set it in production)
-  return url.pathname.startsWith(`/${cloud}/`);
+  return false; // Legacy hosts must be explicitly listed in ATTACHMENT_ALLOWED_ORIGINS.
 }
 
 export interface AttachmentInput {

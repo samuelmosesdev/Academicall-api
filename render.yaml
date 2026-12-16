@@ -3,11 +3,14 @@ services:
     name: academicall-api
     runtime: node
     plan: free
+    numInstances: 1 # realtime (SSE) is in-memory: keep a single instance
     region: oregon
     buildCommand: npm ci --include=dev && npx prisma generate && npm run build
     startCommand: npm start
     healthCheckPath: /api/v1/health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
@@ -24,3 +27,23 @@ services:
         sync: false
       - key: R2_PUBLIC_BASE_URL
         sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: VAULT_ENCRYPTION_KEY
+        sync: false
+      - key: TWO_FACTOR_KEY
+        sync: false
+      - key: PAYSTACK_SECRET_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: PUBLIC_APP_URL
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+
+    # Leave REDIS_URL unset for the one-instance launch. Set a shared private
+    # Redis URL before adding instances so SSE events reach every process.
+    # Redis pub/sub is transient; clients recover history through REST.

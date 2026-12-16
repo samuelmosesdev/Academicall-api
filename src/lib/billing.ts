@@ -130,9 +130,9 @@ export async function activatePlan(opts: { userId: string; planId: string; refer
   if (!Number.isInteger(days) || days < 1 || days > 730) throw new Error("Invalid subscription length.");
 
   return prisma.$transaction(async (tx) => {
-    await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`user:${userId}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`user:${userId}`}))`;
     if (reference) {
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment:${reference}`}))`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`payment:${reference}`}))`;
       const done = await tx.payment.findUnique({ where: { reference }, select: { status: true } });
       if (done?.status === "success") return { ok: true, already: true };
     }

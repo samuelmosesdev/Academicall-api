@@ -1,4 +1,6 @@
 import "dotenv/config";
+import { validateEnv } from "./lib/env";
+validateEnv(); // hard-fail in production if secrets are missing
 import app from "./app";
 import { seedInstitutions } from "./lib/institutionSeed";
 import { seedCurricula } from "./lib/curriculumSeed";
@@ -35,4 +37,16 @@ process.on("unhandledRejection", (err) => {
 
 process.on("uncaughtException", (err) => {
   console.error("uncaughtException", err);
+  // State may be corrupt: let the platform restart us (Railway/Render do).
+  if (process.env.NODE_ENV === "production") process.exit(1);
 })
+
+// Close broker clients and HTTP listener on platform shutdown.
+import { closeRealtime } from "./lib/realtime";
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    closeRealtime();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
+}

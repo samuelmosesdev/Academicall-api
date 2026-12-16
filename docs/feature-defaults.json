@@ -1,0 +1,255 @@
+{
+  "scope": "Source defaults only; live Setting rows were not accessed.",
+  "features": {
+    "off": {},
+    "limited": {},
+    "maintenance": {
+      "on": false
+    },
+    "banner": {
+      "on": false
+    }
+  },
+  "billing": {
+    "currency": "NGN",
+    "plans": [
+      {
+        "id": "monthly",
+        "name": "Monthly",
+        "amount": 1500,
+        "days": 30,
+        "perks": [
+          "All premium features",
+          "Cancel any time — it simply runs out"
+        ],
+        "active": false
+      },
+      {
+        "id": "annual",
+        "name": "Annual",
+        "amount": 4000,
+        "days": 365,
+        "perks": [
+          "All premium features",
+          "Best value for the session"
+        ],
+        "active": true,
+        "highlight": true
+      }
+    ],
+    "premium": {},
+    "page": {
+      "headline": "Academicall Premium",
+      "subheadline": "Unlock every study tool for your session.",
+      "note": "Payments are processed securely by Paystack. Your plan starts as soon as payment is confirmed.",
+      "supportEmail": "",
+      "faq": [
+        {
+          "q": "Does it renew automatically?",
+          "a": "No. When your plan ends you go back to the free features until you pay again."
+        }
+      ]
+    }
+  },
+  "keys": [
+    {
+      "key": "courses",
+      "label": "Courses",
+      "group": "Students",
+      "hint": "My courses page and course suggestions",
+      "api": [
+        "/courses",
+        "/me/courses",
+        "/catalog/courses",
+        "/enrollments"
+      ]
+    },
+    {
+      "key": "programme",
+      "label": "Programme page",
+      "group": "Students",
+      "hint": "Department page, live programme updates and department feed",
+      "api": [
+        "/department",
+        "/feed"
+      ]
+    },
+    {
+      "key": "groups",
+      "label": "Study groups",
+      "group": "Students",
+      "hint": "Study groups, invites and group chat",
+      "api": [
+        "/groups"
+      ]
+    },
+    {
+      "key": "materials",
+      "label": "Library",
+      "group": "Students",
+      "hint": "Each student's Library: saved course materials, folders and the reading room",
+      "api": [
+        "/material-saves",
+        "/my-materials"
+      ]
+    },
+    {
+      "key": "materialUploads",
+      "label": "Library uploads",
+      "group": "Students",
+      "hint": "Students upload their own files and organise them in folders",
+      "api": []
+    },
+    {
+      "key": "materialSharing",
+      "label": "Library sharing",
+      "group": "Students",
+      "hint": "Send a file or folder from My Library to someone by their Unique ID",
+      "api": []
+    },
+    {
+      "key": "readingHub",
+      "label": "Reading Hub",
+      "group": "Students",
+      "hint": "Reading Hub documents and reader",
+      "api": [
+        "/documents"
+      ]
+    },
+    {
+      "key": "reference",
+      "label": "Reference",
+      "group": "Students",
+      "hint": "Reference page",
+      "api": []
+    },
+    {
+      "key": "timetable",
+      "label": "Timetable",
+      "group": "Students",
+      "hint": "Class timetable and scheduled classes",
+      "api": [
+        "/timetable",
+        "/class-events"
+      ]
+    },
+    {
+      "key": "courseRep",
+      "label": "Course Rep panel",
+      "group": "Students",
+      "hint": "Course Rep tools for scheduling and updates",
+      "api": [
+        "/users/course-rep-status"
+      ]
+    },
+    {
+      "key": "practice",
+      "label": "Practice / CBT",
+      "group": "Students",
+      "hint": "Course quizzes and AI practice questions",
+      "api": [
+        "/quizzes",
+        "/questions"
+      ]
+    },
+    {
+      "key": "utme",
+      "label": "UTME CBT",
+      "group": "Aspirants",
+      "hint": "UTME past-question practice, timed CBT and history",
+      "api": [
+        "/utme",
+        "/practice"
+      ]
+    },
+    {
+      "key": "aspirantHouse",
+      "label": "Aspirant Houses",
+      "group": "Aspirants",
+      "hint": "Aspirant Houses, house threads and the House desk",
+      "api": [
+        "/houses"
+      ]
+    },
+    {
+      "key": "choices",
+      "label": "Institution choices",
+      "group": "Aspirants",
+      "hint": "The My choices page for aspirants",
+      "api": [
+        "/aspirant/me"
+      ]
+    },
+    {
+      "key": "news",
+      "label": "News",
+      "group": "Everyone",
+      "hint": "Academicall News, the News desk and subscriptions",
+      "api": [
+        "/news"
+      ]
+    },
+    {
+      "key": "vault",
+      "label": "Vault",
+      "group": "Everyone",
+      "hint": "PIN-locked personal Vault",
+      "api": [
+        "/vault"
+      ]
+    },
+    {
+      "key": "upgrade",
+      "label": "Pro upgrade",
+      "group": "Everyone",
+      "hint": "Pro upgrade page and Pro prompts",
+      "api": [
+        "/subscriptions",
+        "/billing"
+      ]
+    },
+    {
+      "key": "results",
+      "label": "CGPA & results",
+      "group": "Students",
+      "hint": "CGPA calculator and semester results",
+      "api": [
+        "/me/results"
+      ]
+    },
+    {
+      "key": "downloads",
+      "label": "Offline downloads",
+      "group": "Everyone",
+      "hint": "Download materials and UTME packs to use without data",
+      "api": []
+    },
+    {
+      "key": "tests",
+      "label": "General tests",
+      "group": "Everyone",
+      "hint": "Tests set by staff for chosen students or aspirants",
+      "api": [
+        "/tests"
+      ]
+    },
+    {
+      "key": "search",
+      "label": "Search",
+      "group": "Everyone",
+      "hint": "The search box across courses, materials, groups, news and past questions",
+      "api": [
+        "/search"
+      ]
+    },
+    {
+      "key": "secretariat",
+      "label": "Secretariat",
+      "group": "Staff tools",
+      "hint": "Secretariat records for people with the Secretary duty",
+      "api": [
+        "/secretariat"
+      ]
+    }
+  ]
+}

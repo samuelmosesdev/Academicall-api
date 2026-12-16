@@ -12,6 +12,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import { getBilling, premiumStatus } from "../lib/billing";
 import { rememberDismissed, syncCourseFolders } from "../lib/courseFolders";
+import { getFeatureState, offFor } from "../lib/features";
 
 export const MY_MATERIALS_LIMITS = { maxFiles: 500, maxFileMb: 25, maxFolders: 200, maxDepth: 4 };
 const COLORS = ["violet", "lemon", "aqua", "sand", "rose", "ink"] as const;
@@ -21,6 +22,17 @@ const STAFF = ["admin", "alphaAgent", "agent"];
 /** Can this user upload personal materials right now? */
 export async function personalUploadAccess(userId: string, role?: string) {
   if (role && STAFF.includes(role)) return { allowed: true, premiumRequired: false };
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, role: true, institutionId: true, betaTester: true },
+  });
+  const disabled = offFor(
+    await getFeatureState(),
+    user ? { ...user, staff: false } : null,
+  );
+  if (disabled.includes("materialUploads")) {
+    return { allowed: false, premiumRequired: false, featureOff: true };
+  }
   const billing = await getBilling();
   const premiumRequired = !!billing.premium.materialUploads;
   if (!premiumRequired) return { allowed: true, premiumRequired };

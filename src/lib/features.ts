@@ -20,10 +20,14 @@ import jwt from "jsonwebtoken";
 import { prisma } from "./prisma";
 import { rank } from "./access";
 import { STUDENT_ROLES } from "./audience";
+import { jwtSecret } from "./env";
+
+import { cachedAuthUser } from "./authCache";
+import { sessionIsLive } from "./security";
 
 export const FEATURES = [
   // students
-  { key: "courses", label: "Courses", group: "Students", hint: "My courses page and course suggestions", api: ["/courses", "/me/courses", "/catalog/courses"] },
+  { key: "courses", label: "Courses", group: "Students", hint: "My courses page and course suggestions", api: ["/courses", "/me/courses", "/catalog/courses", "/enrollments"] },
   { key: "programme", label: "Programme page", group: "Students", hint: "Department page, live programme updates and department feed", api: ["/department", "/feed"] },
   { key: "groups", label: "Study groups", group: "Students", hint: "Study groups, invites and group chat", api: ["/groups"] },
   { key: "materials", label: "Library", group: "Students", hint: "Each student's Library: saved course materials, folders and the reading room", api: ["/material-saves", "/my-materials"] },
@@ -33,16 +37,16 @@ export const FEATURES = [
   { key: "readingHub", label: "Reading Hub", group: "Students", hint: "Reading Hub documents and reader", api: ["/documents"] },
   { key: "reference", label: "Reference", group: "Students", hint: "Reference page", api: [] },
   { key: "timetable", label: "Timetable", group: "Students", hint: "Class timetable and scheduled classes", api: ["/timetable", "/class-events"] },
-  { key: "courseRep", label: "Course Rep panel", group: "Students", hint: "Course Rep tools for scheduling and updates", api: [] },
-  { key: "practice", label: "Practice / CBT", group: "Students", hint: "Course quizzes and AI practice questions", api: ["/quizzes"] },
+  { key: "courseRep", label: "Course Rep panel", group: "Students", hint: "Course Rep tools for scheduling and updates", api: ["/users/course-rep-status"] },
+  { key: "practice", label: "Practice / CBT", group: "Students", hint: "Course quizzes and AI practice questions", api: ["/quizzes", "/questions"] },
   // aspirants
-  { key: "utme", label: "UTME CBT", group: "Aspirants", hint: "UTME past-question practice, timed CBT and history", api: ["/utme"] },
+  { key: "utme", label: "UTME CBT", group: "Aspirants", hint: "UTME past-question practice, timed CBT and history", api: ["/utme", "/practice"] },
   { key: "aspirantHouse", label: "Aspirant Houses", group: "Aspirants", hint: "Aspirant Houses, house threads and the House desk", api: ["/houses"] },
   { key: "choices", label: "Institution choices", group: "Aspirants", hint: "The My choices page for aspirants", api: ["/aspirant/me"] },
   // everyone
   { key: "news", label: "News", group: "Everyone", hint: "Academicall News, the News desk and subscriptions", api: ["/news"] },
   { key: "vault", label: "Vault", group: "Everyone", hint: "PIN-locked personal Vault", api: ["/vault"] },
-  { key: "upgrade", label: "Pro upgrade", group: "Everyone", hint: "Pro upgrade page and Pro prompts", api: ["/subscriptions"] },
+  { key: "upgrade", label: "Pro upgrade", group: "Everyone", hint: "Pro upgrade page and Pro prompts", api: ["/subscriptions", "/billing"] },
   { key: "results", label: "CGPA & results", group: "Students", hint: "CGPA calculator and semester results", api: ["/me/results"] },
   { key: "downloads", label: "Offline downloads", group: "Everyone", hint: "Download materials and UTME packs to use without data", api: [] },
   { key: "tests", label: "General tests", group: "Everyone", hint: "Tests set by staff for chosen students or aspirants", api: ["/tests"] },
@@ -108,6 +112,7 @@ export const offList = (s: FeatureState) => Object.keys(s.off);
 
 /** Longest API prefix wins, so "/news" doesn't swallow an unrelated "/newsletter". */
 export function featureForPath(path: string): string | null {
+  if (path.startsWith("/billing/verify/")) return null; // Complete an already-started payment.
   let best: { key: string; len: number } | null = null;
   for (const f of FEATURES) {
     for (const p of f.api) {
@@ -118,25 +123,18 @@ export function featureForPath(path: string): string | null {
 }
 
 export type Viewer = { id: string; role: string; institutionId: string | null; betaTester: boolean; staff: boolean } | null;
-const viewerCache = new Map<string, { at: number; v: Viewer }>();
-
-/** Who is calling, from the bearer token if there is one (cached briefly). */
+/** Resolve from the same invalidated auth snapshot used by authenticate(). */
 export async function viewerFrom(req: Request): Promise<Viewer> {
   const header = req.headers.authorization;
   if (!header?.startsWith("Bearer ")) return null;
-  let sub: string;
   try {
-    sub = (jwt.verify(header.slice(7), process.env.JWT_SECRET || "dev-secret") as { sub: string }).sub;
-  } catch {
-    return null;
-  }
-  const hit = viewerCache.get(sub);
-  if (hit && Date.now() - hit.at < 30_000) return hit.v;
-  const u = await prisma.user.findUnique({ where: { id: sub }, select: { id: true, role: true, status: true, institutionId: true, betaTester: true } });
-  const v: Viewer = u && u.status === "active" ? { id: u.id, role: u.role, institutionId: u.institutionId, betaTester: u.betaTester, staff: rank(u.role) >= 2 } : null;
-  viewerCache.set(sub, { at: Date.now(), v });
-  if (viewerCache.size > 20_000) viewerCache.clear();
-  return v;
+    const decoded = jwt.verify(header.slice(7), jwtSecret()) as { sub: string; sid?: string; iat?: number };
+    const u = await cachedAuthUser(decoded.sub, () => prisma.user.findUnique({ where: { id: decoded.sub } }));
+    if (!u || u.status !== "active") return null;
+    if (u.sessionsRevokedAt && typeof decoded.iat === "number" && decoded.iat * 1000 < u.sessionsRevokedAt.getTime()) return null;
+    if (decoded.sid && !(await sessionIsLive(decoded.sid))) return null;
+    return { id: u.id, role: u.role, institutionId: u.institutionId, betaTester: u.betaTester, staff: rank(u.role) >= 2 };
+  } catch { return null; }
 }
 
 /** Is this viewer inside a limited feature's audience? */
@@ -177,9 +175,9 @@ export async function featureGate(req: Request, res: Response, next: NextFunctio
     const v = await viewerFrom(req);
     if (v?.staff) return next();
     if (!state.off[key] && state.limited[key] && inAudience(v, state.limited[key].audience || {})) return next();
-    return res.status(403).json({ error: "This feature isn't available right now.", code: "feature_off", feature: key });
+    return res.status(403).json({ error: "This feature isn't available right now.", code: "feature_off", feature: key, upgrade: { path: "/dashboard/upgrade", hint: "Check available plans or contact support for access." } });
   } catch {
-    return next();
+    return res.status(503).json({ error: "Feature access could not be checked.", code: "feature_check_unavailable" });
   }
 }
 

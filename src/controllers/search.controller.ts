@@ -7,6 +7,9 @@ import { prisma } from "../lib/prisma";
 import { handle } from "../lib/http";
 import { isStaffRole } from "../lib/access";
 
+import { getFeatureState, offFor, viewerFrom } from "../lib/features";
+import { getBilling, premiumStatus } from "../lib/billing";
+
 const contains = (q: string) => ({ contains: q, mode: "insensitive" as const });
 
 /** GET /search?q=&limit= */
@@ -17,40 +20,46 @@ export const search = handle(async (req, res) => {
   const user = await prisma.user.findUnique({ where: { id: req.user!.id }, select: { id: true, role: true, institutionId: true } });
   const staff = isStaffRole(user?.role);
   const student = user?.role === "user" || user?.role === "courseRep" || staff;
+  const viewer = await viewerFrom(req);
+  const disabled = new Set(staff ? [] : offFor(await getFeatureState(), viewer));
+  const billing = await getBilling();
+  if (!staff && Object.keys(billing.premium).length && !(await premiumStatus(req.user!.id)).active) {
+    for (const [key, on] of Object.entries(billing.premium)) if (on) disabled.add(key);
+  }
   const code = q.toUpperCase().replace(/\s+/g, " ");
   const codeCompact = code.replace(/\s+/g, "");
 
   const [myCourses, catalog, materials, groups, news] = await Promise.all([
-    student
+    student && !disabled.has("courses")
       ? prisma.enrollment.findMany({
           where: { userId: req.user!.id, OR: [{ courseCode: { contains: code, mode: "insensitive" } }, { courseCode: { contains: codeCompact, mode: "insensitive" } }, { courseTitle: contains(q) }] },
           select: { id: true, courseCode: true, courseTitle: true }, take: limit,
         })
       : Promise.resolve([]),
-    student
+    student && !disabled.has("courses")
       ? prisma.course.findMany({
           where: { archivedAt: null, OR: [{ code: { contains: code, mode: "insensitive" } }, { code: { contains: codeCompact, mode: "insensitive" } }, { title: contains(q) }] },
           select: { id: true, code: true, title: true, units: true, level: true }, take: limit * 4, orderBy: { code: "asc" },
         })
       : Promise.resolve([]),
-    student
+    student && !disabled.has("readingHub") && !disabled.has("materials")
       ? prisma.document.findMany({
           where: {
             deletedAt: null, status: "approved",
             ...(user?.institutionId && !staff ? { OR: [{ institutionId: user.institutionId }, { institutionId: null }] } : {}),
-            AND: [{ OR: [{ title: contains(q) }, { description: contains(q) }, { course: { code: { contains: codeCompact, mode: "insensitive" } } }] }],
+            AND: [{ OR: [{ source: null }, { source: { not: "personal" } }, { uploadedById: req.user!.id }] }, { OR: [{ title: contains(q) }, { description: contains(q) }, { course: { code: { contains: codeCompact, mode: "insensitive" } } }] }],
           },
           select: { id: true, title: true, fileName: true, level: true, department: true, course: { select: { code: true } } }, take: limit, orderBy: { openCount: "desc" },
         })
       : Promise.resolve([]),
-    prisma.studyGroup.findMany({
+    !disabled.has("groups") ? prisma.studyGroup.findMany({
       where: { archived: false, members: { some: { userId: req.user!.id, status: "active" } }, OR: [{ name: contains(q) }, { courseCode: { contains: codeCompact, mode: "insensitive" } }, { description: contains(q) }] },
       select: { id: true, name: true, code: true, courseCode: true, memberCount: true }, take: limit,
-    }),
-    prisma.newsPost.findMany({
+    }) : Promise.resolve([]),
+    !disabled.has("news") ? prisma.newsPost.findMany({
       where: { status: "published", OR: [{ title: contains(q) }, { excerpt: contains(q) }] },
       select: { id: true, slug: true, title: true, category: true, publishedAt: true }, take: limit, orderBy: { publishedAt: "desc" },
-    }),
+    }) : Promise.resolve([]),
   ]);
 
   const mine = new Set(myCourses.map((c) => (c.courseCode || "").replace(/\s+/g, "").toUpperCase()));

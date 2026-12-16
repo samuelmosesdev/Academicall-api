@@ -20,7 +20,7 @@ const prisma = new PrismaClient();
 
 const API = "http://127.0.0.1:4100/api/v1";
 const FILES = "http://127.0.0.1:4199";
-const SECRET = "test-secret";
+const SECRET = "academicall-test-only-secret";
 const results = [];
 
 // ── fake Cloudinary ──────────────────────────────────────────────────────────
@@ -47,10 +47,12 @@ const fileServer = http.createServer((req, res) => {
 });
 
 // ── helpers ──────────────────────────────────────────────────────────────────
+// Simulate separate clients so the bulk suite does not exhaust one IP bucket.
+let requestNo = 0;
 async function call(token, method, path, body) {
   const res = await fetch(API + path, {
     method,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": `192.0.2.${1 + Math.floor(requestNo++ / 60)}`, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -87,6 +89,7 @@ function listen(token) {
   const ctrl = new AbortController();
   const ready = (async () => {
     const res = await fetch(API + "/realtime/stream", { headers: { Authorization: `Bearer ${token}` }, signal: ctrl.signal });
+    assert.equal(res.status, 200, "SSE must connect successfully");
     const reader = res.body.getReader();
     const dec = new TextDecoder();
     let buf = "";
@@ -109,7 +112,7 @@ function listen(token) {
         }
       } catch { /* aborted */ }
     })();
-    await readyP;
+    await Promise.race([readyP, new Promise((_, reject) => { const t = setTimeout(() => { ctrl.abort(); reject(new Error("SSE ready timeout")); }, 5000); t.unref(); })]);
   })();
   return {
     events, ready, close: () => ctrl.abort(),
@@ -167,12 +170,16 @@ async function main() {
       other = q.data.institutions[0];
     });
     let uofaTree, otherTree;
-    await test("returns the UofA curated tree and an IBASS tree with derived departments", async () => {
+    await test("returns curated student departments; only admins see inferred raw departments", async () => {
       uofaTree = (await call(null, "GET", "/institutions/uofa/tree")).data;
       assert.ok(uofaTree.faculties.length >= 10);
       assert.equal(uofaTree.derivedDepartments, false);
       assert.ok(uofaTree.faculties[0].departments[0].programs.length > 0);
-      otherTree = (await call(null, "GET", `/institutions/${other.id}/tree`)).data;
+      const studentTree = (await call(null, "GET", `/institutions/${other.id}/tree`)).data;
+      assert.equal(studentTree.faculties.length, 0);
+      assert.ok(studentTree.hiddenDepartmentCount > 0);
+      const catalogueAdmin = await makeUser({ role: "admin" });
+      otherTree = (await call(catalogueAdmin.token, "GET", `/institutions/${other.id}/tree`)).data;
       assert.ok(otherTree.faculties.length > 0);
       assert.equal(otherTree.derivedDepartments, true);
     });
@@ -790,7 +797,8 @@ async function main() {
     console.log("\nAcademic structure (admin)");
     await test("academics: only admins (or staff granted academics.manage) can edit the structure", async () => {
       assert.equal((await call(stu.token, "GET", "/admin/academics/summary")).status, 403);
-      assert.equal((await call(beta.token, "GET", "/admin/academics/summary")).status, 403, "alpha agents don't get it by default");
+      assert.equal((await call(beta.token, "GET", "/admin/academics/summary")).status, 200, "course managers can read the catalogue");
+      assert.equal((await call(beta.token, "POST", "/admin/academics/institutions", { name: "Forbidden institution" })).status, 403, "course managers cannot edit institution structure");
       const sum = await call(admin.token, "GET", "/admin/academics/summary");
       assert.equal(sum.status, 200);
       assert.ok(sum.data.institutions > 1000 && sum.data.curricula > 300);
@@ -1164,7 +1172,7 @@ async function main() {
 
     await test("CORS: production only allows the live site and the Android app", async () => {
       const prod = spawn("node", ["dist/server.js"], {
-        env: { ...process.env, PORT: "4101", JWT_SECRET: SECRET, AUTO_SEED_INSTITUTIONS: "false", NODE_ENV: "production", CORS_ORIGIN: "https://academicall.site,http://localhost:5173" },
+        env: { ...process.env, PORT: "4101", JWT_SECRET: SECRET, AUTO_SEED_INSTITUTIONS: "false", NODE_ENV: "production", VAULT_ENCRYPTION_KEY: "00".repeat(32), PAYSTACK_SECRET_KEY: "test-only-placeholder", CORS_ORIGIN: "https://academicall.site,http://localhost:5173" },
         stdio: ["ignore", "ignore", "inherit"],
       });
       try {

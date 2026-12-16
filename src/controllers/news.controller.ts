@@ -19,6 +19,7 @@ import { getNewsAccess, saveNewsAccess, PREVIEW_CHARS_MAX, PREVIEW_CHARS_MIN } f
 import { notifyMany } from "../lib/notify";
 import { publishToUsers } from "../lib/realtime";
 import { invalidateNewsIndex, searchNews, suggestNews } from "../lib/newsSearch";
+import { jwtSecret } from "../lib/env";
 
 export const NEWS_CATEGORIES = ["Campus", "Admissions", "Exams", "Scholarships", "Sports", "Tech", "Opinion", "Events"] as const;
 export const REACTIONS = ["like", "love", "fire", "clap", "wow"] as const;
@@ -41,7 +42,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
   const header = req.headers.authorization;
   if (header?.startsWith("Bearer ")) {
     try {
-      const decoded = jwt.verify(header.slice(7), process.env.JWT_SECRET || "dev-secret") as { sub: string };
+      const decoded = jwt.verify(header.slice(7), jwtSecret()) as { sub: string };
       const user = await prisma.user.findUnique({ where: { id: decoded.sub }, select: { id: true, email: true, role: true, status: true, staffTags: true, name: true } });
       if (user && user.status === "active") req.user = { id: user.id, email: user.email, role: user.role, staffTags: user.staffTags, name: user.name } as any;
     } catch { /* treat as guest */ }
