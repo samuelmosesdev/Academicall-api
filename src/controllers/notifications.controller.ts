@@ -3,42 +3,22 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { pushConfigured } from "../lib/push";
 
-const staffRoles = ["admin", "alphaAgent", "agent"];
+import { announcementInbox, visibleAnnouncementIds } from "../lib/announcementAccess";
 
-/**
- * Which of the latest published announcements this person has already read.
- * The old /announcements/reads list was capped at 200 rows with no ordering,
- * so once someone had read more than 200 announcements, older reads could drop
- * out of the list and already-read announcements came back as "unread". Here we
- * look up reads only for the announcements the feed can actually show.
- */
-async function readAnnouncementIdsFor(userId: string) {
-  const latest = await prisma.announcement.findMany({
-    where: { published: true },
-    orderBy: { createdAt: "desc" },
-    select: { id: true },
-    take: 200,
-  });
-  if (!latest.length) return [] as string[];
-  const reads = await prisma.announcementRead.findMany({
-    where: { userId, announcementId: { in: latest.map((a) => a.id) } },
-    select: { announcementId: true },
-  });
-  return reads.map((r) => r.announcementId).filter(Boolean) as string[];
-}
+const staffRoles = ["admin", "alphaAgent", "agent"];
 
 export async function listMyNotifications(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
   const archived = req.query.archived === "true";
   const where = { userId: req.user.id, deleted: false, archived };
-  const [notifications, unreadCount, readAnnouncementIds] = await Promise.all([
+  const [notifications, unreadCount, broadcasts] = await Promise.all([
     prisma.notification.findMany({ where, orderBy: { createdAt: "desc" }, take: 50 }),
     // The list is capped at 50; the true unread total is counted separately so
     // badges stay right even when older unread items sit past the cap.
     archived ? Promise.resolve(0) : prisma.notification.count({ where: { ...where, readByUser: false } }),
-    archived ? Promise.resolve([] as string[]) : readAnnouncementIdsFor(req.user.id),
+    announcementInbox(req.user.id),
   ]);
-  res.json({ notifications, unreadCount, readAnnouncementIds });
+  res.json({ notifications, unreadCount, ...broadcasts, totalUnreadCount: unreadCount + broadcasts.unreadAnnouncementCount });
 }
 
 /**
@@ -61,29 +41,18 @@ export async function listAdminNotifications(_req: Request, res: Response) {
 async function markAllMineRead(req: Request, res: Response) {
   const userId = req.user!.id;
   const now = new Date();
-  const result = await prisma.notification.updateMany({
-    where: { userId, deleted: false, readByUser: false },
-    data: { readByUser: true, readAt: now },
-  });
-  // Announcements are broadcast rows with no per-user notification, so their
-  // read state lives in announcement_reads. Persist those too (the client sends
-  // the ids it is showing; we only accept real, published ones).
-  const raw = Array.isArray(req.body?.announcementIds) ? req.body.announcementIds : [];
-  const wanted = [...new Set(raw.map((x: unknown) => String(x)).filter(Boolean))].slice(0, 300) as string[];
-  let announcements = 0;
-  if (wanted.length) {
-    const real = await prisma.announcement.findMany({ where: { id: { in: wanted }, published: true }, select: { id: true } });
-    await Promise.all(real.map((a) => {
-      const id = `${userId}_${a.id}`;
-      return prisma.announcementRead.upsert({
-        where: { id },
-        create: { id, userId, announcementId: a.id, readAt: now },
-        update: {},
-      });
-    }));
-    announcements = real.length;
-  }
-  res.json({ updated: result.count, announcements });
+  // Compute the audience on the server, including broadcasts beyond the page cap.
+  const wanted = await visibleAnnouncementIds(userId);
+  const [result] = await prisma.$transaction([
+    prisma.notification.updateMany({
+      where:{userId,deleted:false,readByUser:false},data:{readByUser:true,readAt:now},
+    }),
+    prisma.announcementRead.createMany({
+      data:wanted.map(announcementId => ({id:`${userId}_${announcementId}`,userId,announcementId,readAt:now})),
+      skipDuplicates:true,
+    }),
+  ]);
+  res.json({updated:result.count,announcements:wanted.length});
 }
 
 export async function markRead(req: Request, res: Response) {
@@ -94,7 +63,9 @@ export async function markRead(req: Request, res: Response) {
 
   const isStaff = staffRoles.includes(req.user.role);
   const isOwner = notif.userId === req.user.id;
-  if (!isOwner && !isStaff) return res.status(404).json({ error: "Not found" });
+  const recipient = notif.userId ? await prisma.user.findUnique({where:{id:notif.userId},select:{role:true}}) : null;
+  const inStaffInbox = Boolean(recipient && staffRoles.includes(recipient.role));
+  if (notif.deleted || (!isOwner && !(isStaff && inStaffInbox)) || (req.query.as === "admin" && !(isStaff && inStaffInbox))) return res.status(404).json({ error: "Not found" });
 
   // ?as=admin marks the shared staff inbox copy; otherwise the owner's own read
   // state. Staff reading their own personal notification shouldn't silently
@@ -128,7 +99,9 @@ export async function archiveNotification(req: Request, res: Response) {
     where: { id: String(req.params.id), userId: req.user.id },
   });
   if (!notif) return res.status(404).json({ error: "Not found" });
-  const archived = req.body?.archived !== false;
+  const parsed = z.object({archived:z.boolean().optional(),deleted:z.boolean().optional()}).strict().refine(value => value.archived !== undefined || value.deleted !== undefined, "Specify archived or deleted").safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({error:parsed.error.errors});
+  const archived = parsed.data.archived ?? notif.archived;
   const updated = await prisma.notification.update({
     where: { id: notif.id },
     data: {

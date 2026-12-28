@@ -4,6 +4,8 @@ import { prisma } from "../lib/prisma";
 import { institutionOf, programmeScopeKey } from "../lib/scope";
 import { publishToScope } from "../lib/realtime";
 
+import { visibleAnnouncementIds } from "../lib/announcementAccess";
+
 const announcementSchema = z.object({
   title: z.string().min(1),
   body: z.string().optional(),
@@ -29,28 +31,8 @@ function levelsMatch(first: unknown, second: unknown) {
 
 export async function listAnnouncements(req: Request, res: Response) {
   const isStaff = ["admin", "alphaAgent", "agent"].includes(req.user?.role || "");
-  const user = req.user && !isStaff ? await prisma.user.findUnique({
-    where: { id: req.user.id },
-    select: { role: true, faculty: true, department: true, program: true, level: true, courseRepMeta: true },
-  }) : null;
-  const meta = user?.courseRepMeta as { department?: string; program?: string; level?: string } | null;
-  const scope = user?.role === "courseRep" ? meta?.program : user?.program;
-  const level = user?.role === "courseRep" ? meta?.level : user?.level;
-  const candidates = await prisma.announcement.findMany({
-    where: isStaff ? undefined : { published: true },
-    orderBy: { createdAt: "desc" },
-    take: 200,
-  });
-  const announcements = isStaff ? candidates : candidates.filter((item) => {
-    const audience = item.audience || "all";
-    if (audience === "all") return true;
-    if (audience === "faculty") return normalizeScope(item.faculty) === normalizeScope(user?.faculty);
-    if (audience === "department") {
-      const sameScope = Boolean(scope && normalizeScope(scope) === normalizeScope(item.department));
-      return sameScope && (!item.level || (level && levelsMatch(item.level, level)));
-    }
-    return false;
-  });
+  const ids = !isStaff && req.user ? await visibleAnnouncementIds(req.user.id) : [];
+  const announcements = await prisma.announcement.findMany({where:isStaff ? undefined : {id:{in:ids}},orderBy:{createdAt:"desc"},take:200});
   res.json({ announcements });
 }
 
@@ -148,6 +130,8 @@ export async function listAnnouncementReads(req: Request, res: Response) {
 
 export async function markAnnouncementRead(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
+  const visible = await visibleAnnouncementIds(req.user.id);
+  if (!visible.includes(String(req.params.id))) return res.status(404).json({error:"Not found"});
   const id = `${req.user.id}_${String(req.params.id)}`;
   const read = await prisma.announcementRead.upsert({ where: { id }, create: { id, userId: req.user.id, announcementId: String(req.params.id), readAt: new Date() }, update: { readAt: new Date() } });
   res.json({ read });

@@ -125,3 +125,46 @@ test('rep announcements publish to the assigned institution feed and are immedia
   assert.equal((await request('/announcements',student,{title:'Forbidden',body:'Student',audience:'department',program:'Computer Science',level:'100 Level'})).status,403);
   assert.equal((await request('/announcements',rep,{title:'Wrong scope',audience:'department',program:'Medicine',level:'100 Level'})).status,403);
 });
+
+test('notification totals exceed page cap; mark-all persists broadcasts and enforces audience',async () => {
+  const all = key+'-broadcast', hidden=key+'-hidden', faculty=key+'-faculty-ann';
+  try {
+    await prisma.announcement.createMany({data:[
+      {id:all,title:'Broadcast regression',published:true,audience:'all'},
+      {id:hidden,title:'Unrelated programme',published:true,audience:'department',department:'Other programme'},
+      {id:faculty,title:'Missing faculty must not match',published:true,audience:'faculty'},
+    ]});
+    await prisma.notification.createMany({data:Array.from({length:61},(_,i)=>({id:key+'-notice-'+i,userId:student.id,title:'Notification '+i}))});
+    const before=await request('/notifications',student,undefined,'GET');
+    assert.equal(before.status,200); assert.equal(before.data.notifications.length,50); assert.equal(before.data.unreadCount,61);
+    assert.ok(before.data.totalUnreadCount >= 62);
+    assert.ok(before.data.announcements.some(a=>a.id===all)); assert.ok(!before.data.announcements.some(a=>a.id===hidden || a.id===faculty));
+    assert.equal((await request('/announcements/'+hidden+'/read',student,{},'POST')).status,404);
+    assert.equal((await request('/announcements/nonexistent/read',student,{},'POST')).status,404);
+    const marked=await request('/notifications/all/read',student,{},'PATCH'); assert.equal(marked.status,200); assert.equal(marked.data.updated,61);
+    const after=await request('/notifications',student,undefined,'GET'); assert.equal(after.data.totalUnreadCount,0); assert.ok(after.data.readAnnouncementIds.includes(all));
+    assert.equal(await prisma.announcementRead.count({where:{userId:student.id,announcementId:hidden}}),0);
+  } finally {
+    await prisma.announcementRead.deleteMany({where:{userId:student.id}});
+    await prisma.announcement.deleteMany({where:{id:{in:[all,hidden,faculty]}}});
+    await prisma.notification.deleteMany({where:{id:{startsWith:key+'-notice-'}}});
+  }
+});
+test('notification archive validation, owner isolation and actual staff read endpoint',async () => {
+  const personal=await prisma.notification.create({data:{userId:student.id,title:'Private regression'}});
+  const staff=await prisma.notification.create({data:{userId:admin.id,title:'Staff regression'}});
+  try {
+    for(const body of [{archived:'false'},{deleted:'false'},{unexpected:true}]) assert.equal((await request('/notifications/'+personal.id+'/archive',student,body,'PATCH')).status,400);
+    assert.equal((await request('/notifications/'+personal.id+'/archive',aspirant,{archived:true},'PATCH')).status,404);
+    assert.equal((await request('/notifications/'+personal.id+'/read',reviewer,{},'PATCH')).status,404);
+    assert.equal((await request('/notifications/'+personal.id+'/read?as=admin',admin,{},'PATCH')).status,404);
+    assert.equal((await request('/notifications/'+staff.id+'/read?as=admin',reviewer,{},'PATCH')).status,200);
+    assert.equal((await prisma.notification.findUnique({where:{id:staff.id}})).readByAdmin,true);
+    assert.equal((await request('/notifications/'+personal.id+'/archive',student,{archived:true},'PATCH')).status,200);
+    const archive=await request('/notifications?archived=true',student,undefined,'GET'); assert.ok(archive.data.notifications.some(n=>n.id===personal.id));
+    const inbox=await request('/notifications',student,undefined,'GET'); assert.ok(!inbox.data.notifications.some(n=>n.id===personal.id));
+    assert.equal((await request('/notifications/'+personal.id+'/archive',student,{archived:false},'PATCH')).status,200);
+    assert.equal((await request('/notifications/'+personal.id+'/archive',student,{deleted:true},'PATCH')).status,200);
+    assert.equal((await request('/notifications/'+personal.id+'/read',student,{},'PATCH')).status,404);
+  } finally { await prisma.notification.deleteMany({where:{id:{in:[personal.id,staff.id]}}}); }
+});
