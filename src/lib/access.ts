@@ -1,7 +1,7 @@
 /**
  * Staff access control.
  *
- *  - Roles set the rank: admin > manager > staffMember > everyone else.
+ *  - Roles set the rank: admin > manager > support/editor > everyone else.
  *  - Duties ("staffTags") are add-ons any user can hold on top of their role:
  *      news       → writes and publishes Academicall News
  *      secretary  → runs the Secretariat

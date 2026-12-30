@@ -12,7 +12,6 @@
     "prisma:studio": "prisma studio",
     "db:push": "prisma db push",
     "db:seed": "ts-node prisma/seed.ts",
-    "migrate:firestore": "node scripts/migrate-firestore-to-postgres.mjs",
     "db:seed:institutions": "ts-node src/scripts/seedInstitutions.ts",
     "data:institutions": "python3 scripts/build-institutions-data.py",
     "test:integration": "npm run build && node tests/integration.test.mjs",

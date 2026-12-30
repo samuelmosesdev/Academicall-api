@@ -33,7 +33,7 @@ export const savePolicy = handle(async (req,res)=>{
   const key=String(req.params.key); if(!POLICY_DEFAULTS[key]) throw new HttpError(400,'Unknown feature');
   const body=z.object({access:z.enum(['free','premium','disabled'])}).strict().parse(req.body);
   const item=await prisma.featurePolicy.upsert({where:{key},create:{key,...body},update:body});
-  await prisma.activityLog.create({data:{userId:req.user!.id,action:'feature_policy.updated',meta:{key,...body}}});
+  await prisma.activityLog.create({data:{userId:req.user!.id,userName:req.user!.name||req.user!.email,status:'success',action:'feature_policy.updated',meta:{key,...body}}});
   res.json({item});
 });
 const alphabet='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -78,14 +78,15 @@ export const redeemCard=handle(async(req,res)=>{
     if(c.status==='redeemed'&&c.redeemedById===id) return {ok:true,alreadyRedeemed:true,plan:c.plan};
     if(c.status!=='issued'||new Date(c.expiresAt)<=new Date()) throw new HttpError(409,'This card is expired or no longer available.');
     // Lock the purchaser too, so two different cards extend rather than overwrite.
-    await tx.$queryRaw`SELECT id FROM users WHERE id=${id} FOR UPDATE`;
+    const purchaser=await tx.$queryRaw<Array<{id:string;emailVerified:boolean}>>`SELECT id, "emailVerified" FROM users WHERE id=${id} FOR UPDATE`;
+    if(!purchaser[0]?.emailVerified)throw new HttpError(403,'Verify your account email before redeeming this card.','email_verification_required');
     const current=await tx.subscription.findFirst({where:{userId:id,status:'active',endsAt:{gt:new Date()}},orderBy:{endsAt:'desc'}});
     const startsAt=new Date(); const endsAt=new Date(Math.max(Date.now(),current?.endsAt?.getTime()||0)+c.days*86400000);
     const updated=await tx.accessCard.updateMany({where:{id:c.id,status:'issued'},data:{status:'redeemed',redeemedById:id,redeemedAt:startsAt}});
     if(updated.count!==1) throw new HttpError(409,'This card has already been used.');
     await tx.subscription.create({data:{userId:id,plan:c.plan,status:'active',provider:'access_card',reference:c.id,startsAt,endsAt}});
     await tx.user.update({where:{id},data:{plan:c.plan}});
-    await tx.activityLog.create({data:{userId:id,action:'access_card.redeemed',meta:{cardId:c.id,endsAt:endsAt.toISOString()}}});
+    await tx.activityLog.create({data:{userId:id,userName:req.user!.name||req.user!.email,status:'success',action:'access_card.redeemed',meta:{cardId:c.id,endsAt:endsAt.toISOString()}}});
     return {ok:true,plan:c.plan,endsAt};
   });
   res.json(result);
@@ -96,7 +97,7 @@ export const tasks=handle(async(req,res)=>{
 });
 export const createTask=handle(async(req,res)=>{
  const b=z.object({title:z.string().trim().min(3).max(200),assigneeId:z.string().uuid(),dueAt:z.string().datetime().optional()}).strict().parse(req.body);
- const user=await prisma.user.findUnique({where:{id:b.assigneeId}});if(!user||!isStaffRole(user.role))throw new HttpError(400,'Choose an active staff account');
+ const user=await prisma.user.findUnique({where:{id:b.assigneeId}});if(!user||user.status!=='active'||!isStaffRole(user.role))throw new HttpError(400,'Choose an active staff account');
  res.status(201).json({item:await prisma.staffTask.create({data:{...b,dueAt:b.dueAt?new Date(b.dueAt):null,createdById:req.user!.id}})});
 });
 export const updateTask=handle(async(req,res)=>{

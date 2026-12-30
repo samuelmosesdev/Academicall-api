@@ -12,7 +12,7 @@ async function subject(name:string){
  const base=await file(slug.parse(name));
  const patches=await prisma.utmeQuestionPatch.findMany({where:{slug:name}});
  const qs=new Map<string,any>(base.questions.map((q:any)=>[String(q.id),q]));
- for(const p of patches){if(p.status==='removed')qs.delete(p.qid);else if(p.data)qs.set(p.qid,{...(qs.get(p.qid)||{}),...(p.data as any),id:p.qid});}
+ for(const p of patches){if(p.status==='removed')qs.delete(p.qid);else if(p.data){const data=p.data as any;const q={...(qs.get(p.qid)||{}),...data,id:p.qid};if(data.pt){base.passages={...(base.passages||{})};q.p='patch-'+p.qid;base.passages[q.p]={h:data.ph||'',b:data.pt.split(/\n\s*\n/)};}qs.set(p.qid,q);}}
  return {...base,questions:[...qs.values()]};
 }
 /** Inventory is deliberately projected out at the API boundary. */
@@ -36,11 +36,12 @@ export const start=handle(async(req,res)=>{
  if((b.test==='full'&&chosen.length!==4)||new Set(chosen).size!==chosen.length)throw new HttpError(400,'Choose a valid subject combination.');
  const index=await file('index');
  if(chosen.some(s=>!index.subjects.some((m:any)=>m.slug===s)))throw new HttpError(400,'Choose an available subject.');
+ const sessionRules=await rules();
  const questions:any[]=[];const subjects:any[]=[];const passages:Record<string,any>={};const topicNames:Record<string,any>={};
  for(const name of chosen){
    const sub=await subject(name);const pool=[...sub.questions];
    // Quantity is a server-owned rule; there is no bank or quantity DTO for candidates.
-   const take=name==='use-of-english'?60:40;
+   const take=name==='use-of-english'?sessionRules.english:sessionRules.other;
    for(let i=pool.length-1;i>0;i--){const j=randomInt(i+1);[pool[i],pool[j]]=[pool[j],pool[i]];}
    const picked=pool.slice(0,take);
    if(!picked.length)throw new HttpError(409,'This subject is temporarily unavailable. Choose another subject.');
@@ -49,4 +50,13 @@ export const start=handle(async(req,res)=>{
  }
  res.setHeader('Cache-Control','private, no-store');
  res.status(201).json({id:randomUUID(),mode:'mixed',style:b.style,countMode:'standard',subjects,questions,passages,topicNames,timeLimitSec:b.style==='exam'?Math.round(questions.length*40):null,startedAt:Date.now(),answers:{},flags:[],current:0});
+});
+
+const rulesSchema=z.object({english:z.number().int().min(5).max(100),other:z.number().int().min(5).max(100)}).strict();
+async function rules(){const row=await prisma.setting.findUnique({where:{key:'utme.sessionRules'}});const parsed=rulesSchema.safeParse(row?.value);return parsed.success?parsed.data:{english:60,other:40};}
+export const getRules=handle(async(_req,res)=>res.json({rules:await rules()}));
+export const saveRules=handle(async(req,res)=>{
+ const value=rulesSchema.parse(req.body);
+ await prisma.setting.upsert({where:{key:'utme.sessionRules'},create:{key:'utme.sessionRules',value},update:{value}});
+ res.json({rules:value});
 });

@@ -613,8 +613,8 @@ async function main() {
 
     // ── staff access, Document Center, Secretariat ─────────────────────────
     console.log("\nStaff access");
-    const alpha = await makeUser({ role: "alphaAgent", name: "Alpha One" });
-    const beta = await makeUser({ role: "agent", name: "Beta One" });
+    const alpha = await makeUser({ role: "manager", name: "Alpha One" });
+    const beta = await makeUser({ role: "support", name: "Beta One" });
     const student = await makeUser({ name: "Kemi Student" });
     const rep = await makeUser({ role: "courseRep", name: "Rep Student" });
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -627,14 +627,14 @@ async function main() {
       assert.ok(al.capabilities.includes("users.password") && al.capabilities.includes("users.news"));
       assert.ok(!al.capabilities.includes("staff.manage") && !al.capabilities.includes("vault.recover"));
       const b = (await call(beta.token, "GET", "/auth/me")).data.user;
-      assert.ok(b.capabilities.includes("documents.review"));
+      assert.ok(b.capabilities.includes("support.tickets"));
       assert.ok(!b.capabilities.includes("users.password") && !b.capabilities.includes("users.news"));
       assert.deepEqual((await call(student.token, "GET", "/auth/me")).data.user.capabilities, []);
     });
 
     await test("access: Alpha Agents assign News and Course Reps but never staff roles", async () => {
       assert.equal((await call(alpha.token, "PATCH", `/users/${student.id}`, { role: "admin" })).status, 403);
-      assert.equal((await call(alpha.token, "PATCH", `/users/${student.id}`, { role: "agent" })).status, 403);
+      assert.equal((await call(alpha.token, "PATCH", `/users/${student.id}`, { role: "support" })).status, 403);
       assert.equal((await call(alpha.token, "PATCH", `/users/${beta.id}`, { status: "suspended" })).status, 200, "alpha outranks agents");
       assert.equal((await call(alpha.token, "PATCH", `/users/${beta.id}`, { status: "active" })).status, 200);
       assert.equal((await call(alpha.token, "PATCH", `/users/${admin.id}`, { status: "suspended" })).status, 403, "nobody touches an admin");
@@ -655,7 +655,7 @@ async function main() {
       assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 403, "review was taken away");
       assert.equal((await call(admin.token, "PUT", `/users/${beta.id}/access`, { permissions: ["staff.manage"] })).status, 400, "admin-only powers can't be granted");
       assert.equal((await call(admin.token, "PUT", `/users/${beta.id}/access`, { permissions: null })).status, 200, "back to defaults");
-      assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 200);
+      assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 403, "Support defaults do not include content review");
       const staff = await call(admin.token, "GET", "/access/staff");
       assert.ok(staff.data.people.some((p) => p.id === rep.id && p.staffTags.includes("news")), "duty holders are listed with staff");
     });
@@ -1071,7 +1071,7 @@ async function main() {
       assert.equal(r.status, 200);
       const row = r.data.aspirants.find((a) => a.id === asp.id);
       assert.ok(row && row.choices[0].course === "Medicine and Surgery" && row.aspirantMeta.utmeScore === 287);
-      const agent = await makeUser({ role: "agent" });
+      const agent = await makeUser({ role: "editor" });
       assert.equal((await call(agent.token, "GET", "/admin/aspirants")).status, 403);
       const s = await call(admin.token, "PATCH", `/admin/aspirants/${asp2.id}`, { status: "suspended" });
       assert.equal(s.status, 200);
@@ -1080,7 +1080,7 @@ async function main() {
 
     console.log("\nDashboard board");
     await test("board: only board.manage can curate; students see live slides, aspirants their own", async () => {
-      const agent = await makeUser({ role: "agent" });
+      const agent = await makeUser({ role: "editor" });
       assert.equal((await call(agent.token, "POST", "/admin/board/slides", { kind: "message", title: "x" })).status, 403);
       assert.equal((await call(admin.token, "POST", "/admin/board/slides", { kind: "image" })).status, 400);
       const a = await call(admin.token, "POST", "/admin/board/slides", { kind: "message", title: "Exams start 3 Nov", body: "Check your timetable", audience: "students" });
@@ -1103,7 +1103,7 @@ async function main() {
     const reader = await makeUser({ name: "Reader Rita" });
     let reviewId;
     await test("chief: only admins appoint the Chief News Agent (gets News duty too)", async () => {
-      const alpha = await makeUser({ role: "alphaAgent" });
+      const alpha = await makeUser({ role: "manager" });
       assert.equal((await call(alpha.token, "PUT", `/users/${chief.id}/access`, { tags: { newsChief: true } })).status, 403);
       const r = await call(admin.token, "PUT", `/users/${chief.id}/access`, { tags: { newsChief: true } });
       assert.equal(r.status, 200, JSON.stringify(r.data));

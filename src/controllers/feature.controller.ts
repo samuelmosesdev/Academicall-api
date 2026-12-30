@@ -28,6 +28,7 @@ const questionSchema = z.object({
 });
 
 export async function listQuestions(req: Request, res: Response) {
+  if(req.user?.role==='aspirant')return res.status(403).json({error:'Use the guided test flow to start your session.'});
   try {
     const materialId = req.query.materialId ? String(req.query.materialId) : undefined;
     const documentId = req.query.documentId ? String(req.query.documentId) : undefined;
@@ -222,11 +223,11 @@ export async function deleteClassEvent(req: Request, res: Response) {
 }
 
 const claimSchema = z.object({ plan: z.string().optional(), reference: z.string().optional(), amount: z.number().int().optional(), meta: z.any().optional() });
-export async function listClaims(req: Request, res: Response) { if (!req.user) return res.status(401).json({ error: "Unauthenticated" }); const claims = await prisma.paymentClaim.findMany({ where: ["admin", "manager", "support", "editor"].includes(req.user.role) ? undefined : { userId: req.user.id }, include: { user: { select: { id: true, name: true, email: true, uniqueId: true, plan: true } } }, orderBy: { createdAt: "desc" }, take: 100 }); res.json({ claims }); }
+export async function listClaims(req: Request, res: Response) { if (!req.user) return res.status(401).json({ error: "Unauthenticated" }); const claims = await prisma.paymentClaim.findMany({ where: hasCap(req.user,"payments.review") ? undefined : { userId: req.user.id }, include: { user: { select: { id: true, name: true, email: true, uniqueId: true, plan: true } } }, orderBy: { createdAt: "desc" }, take: 100 }); res.json({ claims }); }
 export async function createClaim(req: Request, res: Response) { if (!req.user) return res.status(401).json({ error: "Unauthenticated" }); try { const claim = await prisma.paymentClaim.create({ data: { ...claimSchema.parse(req.body), userId: req.user.id, status: "awaiting_review" } }); res.status(201).json({ claim }); } catch (err) { if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors }); res.status(500).json({ error: "Claim failed" }); } }
 export async function approveClaim(req: Request, res: Response) { const claim = await prisma.paymentClaim.update({ where: { id: String(req.params.id) }, data: { status: "activated" } }); await prisma.user.update({ where: { id: claim.userId }, data: { plan: "pro" } }); res.json({ claim }); }
 
-export async function getSetting(req: Request, res: Response) { const setting = await prisma.setting.findUnique({ where: { key: String(req.params.key) } }); res.json({ value: setting?.value ?? null }); }
+export async function getSetting(req: Request, res: Response) { if(String(req.params.key)==='utme.sessionRules'&&!hasCap(req.user!,'utme.manage'))return res.status(403).json({error:'Staff access required'}); const setting = await prisma.setting.findUnique({ where: { key: String(req.params.key) } }); res.json({ value: setting?.value ?? null }); }
 export async function updateSetting(req: Request, res: Response) { const setting = await prisma.setting.upsert({ where: { key: String(req.params.key) }, create: { key: String(req.params.key), value: req.body }, update: { value: req.body } }); res.json({ value: setting.value }); }
 
 export async function listChat(req: Request, res: Response) { const messages = await prisma.staffChatMessage.findMany({ where: { deleted: false }, orderBy: { createdAt: "desc" }, take: 200 }); res.json({ messages: messages.reverse() }); }

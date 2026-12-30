@@ -239,6 +239,8 @@ router.post("/practice/attempts", authenticate, practiceCtrl.saveAttempt);
 router.post("/practice/history/import", authenticate, practiceCtrl.importHistory);
 router.get('/utme/catalog', authenticate, utmeSessions.catalog);
 router.post('/utme/sessions', authenticate, utmeSessions.start);
+router.get('/admin/utme/session-rules', authenticate, requireCap('utme.manage'), utmeSessions.getRules);
+router.put('/admin/utme/session-rules', authenticate, requireCap('utme.manage'), utmeSessions.saveRules);
 router.get('/admin/utme/bank', authenticate, requireCap('utme.manage'), utmeSessions.adminIndex);
 router.get('/admin/utme/bank/:slug', authenticate, requireCap('utme.manage'), utmeSessions.adminBank);
 router.get("/utme/patches", authenticate, requireCap('utme.manage'), utmeAdminCtrl.publicPatches);
@@ -353,8 +355,8 @@ router.post("/auth/verification/verify", authenticate, codeLimiter, L.verifyChec
 // Users
 router.get("/users/me", authenticate, authCtrl.me);
 router.patch("/users/me", authenticate, usersCtrl.updateMe);
-router.get("/users", authenticate, requireStaff, usersCtrl.listUsers);
-router.get("/users/stats", authenticate, requireStaff, usersCtrl.userStats);
+router.get("/users", authenticate, requireCap("users.view"), usersCtrl.listUsers);
+router.get("/users/stats", authenticate, requireCap("users.view"), usersCtrl.userStats);
 router.get("/users/course-rep-status", authenticate, usersCtrl.courseRepStatus);
 router.post("/users/staff", authenticate, requireCap("staff.manage"), usersCtrl.createStaff);
 router.get("/users/:id/materials", authenticate, requireCap("users.view"), sharesCtrl.userMaterials);

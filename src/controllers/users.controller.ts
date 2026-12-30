@@ -609,7 +609,7 @@ const createStaffSchema = z.object({
   password: z.string().min(6),
   name: z.string().trim().min(1).optional(),
   role: z.enum(["support", "manager", "editor"]),
-  /** Optional: exactly what this staffMember may do (defaults for the role otherwise) */
+  /** Optional: exactly what this staff member may do (defaults for the role otherwise) */
   permissions: z.array(z.string()).nullable().optional(),
   tags: z.array(z.enum(["news", "secretary"])).optional(),
 });
@@ -641,7 +641,7 @@ export async function createStaff(req: Request, res: Response) {
     if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors });
     if ((err as any)?.status === 400) return res.status(400).json({ error: (err as Error).message });
     console.error(err);
-    return res.status(500).json({ error: "Could not create staffMember" });
+    return res.status(500).json({ error: "Could not create staff account" });
   }
 }
 

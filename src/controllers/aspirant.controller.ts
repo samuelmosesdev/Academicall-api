@@ -590,7 +590,7 @@ export const addLeader = handle(async (req, res) => {
   if (!house) throw new HttpError(404, "House not found");
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || user.status !== "active") throw new HttpError(404, "Person not found");
-  if (user.role === "aspirant") throw new HttpError(400, "Aspirants can't be House Leaders. Pick a student or an staffMember.");
+  if (user.role === "aspirant") throw new HttpError(400, "Aspirants can't be House Leaders. Pick a student or a staff member.");
   if (!(user.staffTags || []).includes("houseLeader")) {
     await prisma.user.update({ where: { id: user.id }, data: { staffTags: [...new Set([...(user.staffTags || []), "houseLeader"])] } });
   }

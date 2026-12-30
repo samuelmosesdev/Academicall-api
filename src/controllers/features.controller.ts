@@ -18,6 +18,7 @@ export const publicFeatures = handle(async (req, res) => {
   res.set("Cache-Control", "no-cache");
   res.json({
     off: offFor(state, v),
+    userOff: Object.keys(state.off),
     maintenance: state.maintenance.on ? { on: true, message: state.maintenance.message || null, until: state.maintenance.until || null } : { on: false },
     banner: bannerFor(state, v),
   });
