@@ -5,7 +5,7 @@ COPY package*.json ./
 RUN npm ci
 COPY tsconfig.json ./
 COPY prisma ./prisma
-COPY . ./
+COPY assets ./assets
 COPY src ./src
 RUN mkdir -p assets && npx prisma generate && npm run build
 

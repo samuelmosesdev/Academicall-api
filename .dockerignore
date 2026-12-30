@@ -5,5 +5,3 @@ dist
 .env.*
 !.env.example
 *.log
-backups
-*.dump
