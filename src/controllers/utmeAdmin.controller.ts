@@ -103,7 +103,7 @@ export const summary = handle(async (_req, res) => {
 export const team = handle(async (_req, res) => {
   const [staff, changes] = await Promise.all([
     prisma.user.findMany({
-      where: { status: "active", role: { in: ["admin", "alphaAgent", "agent"] } },
+      where: { status: "active", role: { in: ["admin", "manager", "support", "editor"] } },
       select: { id: true, name: true, email: true, role: true, staffTags: true, permissions: true },
     }),
     prisma.utmeQuestionPatch.groupBy({

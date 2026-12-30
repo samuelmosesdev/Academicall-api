@@ -1,9 +1,9 @@
 /**
- * Academicall News — public campus news written by News Agents.
+ * Academicall News — public campus news written by News Staff.
  *
  *  - Anyone (signed in or not) can browse headlines and read a preview.
  *  - Signed-in users read the full story, react, and comment.
- *  - People with the News duty (staffTags "news", given by an admin or Alpha Agent) and admins write,
+ *  - People with the News duty (staffTags "news", given by an admin or Manager) and admins write,
  *    publish, edit and remove stories, and can moderate comments.
  */
 import { Request, Response, NextFunction } from "express";
@@ -51,7 +51,7 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
 }
 
 export function requireNewsDesk(req: Request, res: Response, next: NextFunction) {
-  if (!canWriteNews(req.user)) return res.status(403).json({ error: "Only News Agents can do that" });
+  if (!canWriteNews(req.user)) return res.status(403).json({ error: "Only News Staff can do that" });
   next();
 }
 
@@ -284,7 +284,7 @@ const postSchema = z.object({
   }).nullable().optional(),
 });
 
-/** Restricted News Agents' stories go to the Chief for approval; suspended ones can't post. */
+/** Restricted News Staff' stories go to the Chief for approval; suspended ones can't post. */
 async function deskStanding(userId: string) {
   const u = await prisma.user.findUnique({ where: { id: userId }, select: { newsStatus: true, newsStatusReason: true, staffTags: true, role: true } });
   if (!u) throw new HttpError(401, "Sign in again");
@@ -369,7 +369,7 @@ export const deletePost = handle(async (req, res) => {
 
 // ── delivery: subscribers + the audience the publisher picked ────────────────
 type Audience = { groups?: string[]; institutionIds?: string[]; levels?: string[] } | null;
-const GROUP_ROLES: Record<string, string[]> = { students: ["user", "courseRep", "newsAgent"], aspirants: ["aspirant"], staff: ["admin", "alphaAgent", "agent"] };
+const GROUP_ROLES: Record<string, string[]> = { students: ["user", "courseRep", "newsAgent"], aspirants: ["aspirant"], staff: ["admin", "manager", "support", "editor"] };
 
 function audienceWhere(a: Audience): Prisma.UserWhereInput | null {
   if (!a || (!a.groups?.length && !a.institutionIds?.length && !a.levels?.length)) return null;
@@ -541,7 +541,7 @@ export function requireNewsChief(req: Request, res: Response, next: NextFunction
 
 /** GET /news/chief/overview */
 export const chiefOverview = handle(async (_req, res) => {
-  const [byStatus, agents, review, suspended, restricted] = await Promise.all([
+  const [byStatus, staff, review, suspended, restricted] = await Promise.all([
     prisma.newsPost.groupBy({ by: ["status"], _count: true }),
     prisma.user.count({ where: { status: "active", staffTags: { has: "news" } } }),
     prisma.newsPost.findMany({ where: { status: "review" }, orderBy: { updatedAt: "asc" }, take: 30, include: { author: { select: authorSelect } } }),
@@ -551,7 +551,7 @@ export const chiefOverview = handle(async (_req, res) => {
   const r = await reactionSummary([]);
   res.json({
     counts: Object.fromEntries(byStatus.map((s) => [s.status, s._count])),
-    agents, suspended, restricted,
+    staff, suspended, restricted,
     review: review.map((p) => ({ ...cardOut(p, r), body: p.body })),
   });
 });
@@ -617,8 +617,8 @@ export const chiefDelete = handle(async (req, res) => {
   res.json({ ok: true });
 });
 
-/** GET /news/chief/agents — every News Agent with their standing and output. */
-export const chiefAgents = handle(async (_req, res) => {
+/** GET /news/chief/staff — every News Agent with their standing and output. */
+export const chiefStaff = handle(async (_req, res) => {
   const people = await prisma.user.findMany({
     where: { status: { not: "deleted" }, OR: [{ staffTags: { has: "news" } }, { staffTags: { has: "newsChief" } }] },
     select: { id: true, name: true, email: true, role: true, photoUrl: true, staffTags: true, newsStatus: true, newsStatusReason: true, newsStatusAt: true, lastActiveAt: true },
@@ -627,7 +627,7 @@ export const chiefAgents = handle(async (_req, res) => {
   const counts = people.length ? await prisma.newsPost.groupBy({ by: ["authorId", "status"], where: { authorId: { in: people.map((p) => p.id) } }, _count: true }) : [];
   const last = people.length ? await prisma.newsPost.groupBy({ by: ["authorId"], where: { authorId: { in: people.map((p) => p.id) }, status: "published" }, _max: { publishedAt: true } }) : [];
   res.json({
-    agents: people.map((p) => ({
+    staff: people.map((p) => ({
       ...p,
       chief: (p.staffTags || []).includes("newsChief"),
       posts: Object.fromEntries(counts.filter((c) => c.authorId === p.id).map((c) => [c.status, c._count])),
@@ -644,29 +644,29 @@ async function agentTarget(req: Request) {
   return target;
 }
 
-/** PATCH /news/chief/agents/:id { newsStatus: active|restricted|suspended, reason } */
+/** PATCH /news/chief/staff/:id { newsStatus: active|restricted|suspended, reason } */
 export const chiefSetAgent = handle(async (req, res) => {
   const target = await agentTarget(req);
   const { newsStatus, reason } = z.object({ newsStatus: z.enum(["active", "restricted", "suspended"]), reason: z.string().trim().max(300).optional().nullable() }).parse(req.body || {});
   await prisma.user.update({ where: { id: target.id }, data: { newsStatus, newsStatusReason: newsStatus === "active" ? null : reason || null, newsStatusAt: new Date() } });
   if (newsStatus === "suspended") {
-    // A suspended agent's drafts waiting for approval go back to drafts.
+    // A suspended staffMember's drafts waiting for approval go back to drafts.
     await prisma.newsPost.updateMany({ where: { authorId: target.id, status: "review" }, data: { status: "draft" } });
   }
   const msg = newsStatus === "active" ? "Your News desk access is fully restored" : newsStatus === "restricted" ? "Your stories now need the Chief News Agent's approval before they go live" : "Your News desk access is suspended";
   await notifyMany([target.id], { type: "news", title: msg, body: reason || null, data: { link: "/news/desk" }, createdById: req.user!.id });
-  await audit(req.user, `news.agent.${newsStatus}`, { id: target.id, label: target.name || target.email }, { reason });
+  await audit(req.user, `news.staffMember.${newsStatus}`, { id: target.id, label: target.name || target.email }, { reason });
   res.json({ ok: true, newsStatus });
 });
 
-/** DELETE /news/chief/agents/:id/duty — remove the News Agent duty. */
+/** DELETE /news/chief/staff/:id/duty — remove the News Agent duty. */
 export const chiefRemoveDuty = handle(async (req, res) => {
   const target = await agentTarget(req);
   const tags = (target.staffTags || []).filter((t) => t !== "news" && t !== "newsChief");
   await prisma.user.update({ where: { id: target.id }, data: { staffTags: tags, newsStatus: "active", newsStatusReason: null } });
   await prisma.newsPost.updateMany({ where: { authorId: target.id, status: "review" }, data: { status: "draft" } });
   await notifyMany([target.id], { type: "news", title: "You're no longer on the news team", body: "Your published stories stay up. Thanks for writing.", data: { link: "/news" }, createdById: req.user!.id });
-  await audit(req.user, "news.agent.remove", { id: target.id, label: target.name || target.email });
+  await audit(req.user, "news.staffMember.remove", { id: target.id, label: target.name || target.email });
   res.json({ ok: true });
 });
 

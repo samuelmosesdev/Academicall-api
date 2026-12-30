@@ -80,7 +80,9 @@ export function wantsPush(p: PushPrefs | null | undefined, type: string, d = new
   if (ALWAYS.has(type)) return true;
   const prefs = p || {};
   if (prefs.push === false) return false;
-  if (prefs.types && prefs.types[groupOf(type)] === false) return false;
+  const group=groupOf(type);
+  const enabled=prefs.types?.[group] ?? ['classes','announcements','account'].includes(group);
+  if (!enabled) return false;
   if (inQuietHours(prefs, d)) return false;
   return true;
 }
@@ -96,7 +98,14 @@ async function sendOne(token: string, n: Row, projectId: string, bearer: string)
       message: {
         token,
         notification: { title: n.title.slice(0, 120), body: (n.body || "").slice(0, 300) },
-        data: { link, notificationId: n.id, type: n.type },
+        data: {
+          link, notificationId: n.id, type: n.type, schemaVersion: '1',
+          title: n.title.slice(0,120), body:(n.body||'').slice(0,300),
+          classState: ['scheduled','cancelled','no_class','no_update'].includes(n.data?.classState) ? n.data.classState : n.type==='class_event'?'scheduled':'no_update',
+          classId: String(n.data?.classId||''),
+          classTime: String(n.data?.classTime||n.data?.startsAt||''),
+          updatedAt: String(n.data?.updatedAt||new Date().toISOString()),
+        },
         android: { priority: "high", notification: { channel_id: "academicall", click_action: "FCM_PLUGIN_ACTIVITY", color: "#454ADE" } },
         webpush: { fcm_options: { link } },
       },

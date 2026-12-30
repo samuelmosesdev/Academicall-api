@@ -2,14 +2,14 @@ import { Request, Response } from "express";
 import { prisma } from "../lib/prisma";
 import { DEFAULT_INSTITUTION_ID, institutionOf } from "../lib/scope";
 
-const staffRoles = ["admin", "alphaAgent", "agent"];
+const staffRoles = ["admin", "manager", "support", "editor"];
 
 function isStaff(role?: string) {
   return staffRoles.includes(role || "");
 }
 
 function hasGlobalInstitutionAccess(role?: string) {
-  return role === "admin" || role === "alphaAgent";
+  return role === "admin" || role === "manager";
 }
 
 function isCourseRep(role?: string) {

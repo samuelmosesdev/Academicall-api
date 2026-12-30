@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { cacheForGuests } from "../lib/httpCache";
-import { authenticate, requireAdmin, requireStaff, requireAdminOrAlpha, requireCap } from "../middleware/auth";
+import { authenticate, requireAdmin, requireStaff, requireAdminOrManager, requireCap } from "../middleware/auth";
 import * as filesCtrl from "../controllers/files.controller";
 import * as secCtrl from "../controllers/secretariat.controller";
 import * as ogCtrl from "../controllers/og.controller";
@@ -51,7 +51,28 @@ import * as sharesCtrl from "../controllers/materialShares.controller";
 import * as storageCtrl from "../controllers/storage.controller";
 import * as supportCtrl from "../controllers/support.controller";
 
+import * as utmeSessions from '../controllers/utmeSession.controller';
+import * as upgrade from '../controllers/upgrade.controller';
 const router = Router();
+const cardRedemptionLimit = rateLimit({name:'card-redemption',windowMs:15*60_000,max:12,key:(r:any)=>String(r.user?.id||r.ip)});
+router.get('/admin/stats/overview', authenticate, requireAdmin, upgrade.overview);
+router.get('/admin/stats/growth', authenticate, requireAdmin, upgrade.growth);
+router.get('/access/policies', authenticate, upgrade.policies);
+router.put('/admin/access/policies/:key', authenticate, requireCap('settings.manage'), upgrade.savePolicy);
+router.get('/admin/access/cards', authenticate, requireCap('payments.review'), upgrade.listCards);
+router.post('/admin/access/cards', authenticate, requireCap('payments.review'), upgrade.createCards);
+router.post('/admin/access/cards/:id/revoke', authenticate, requireCap('payments.review'), upgrade.revokeCard);
+router.post('/access/redeem', authenticate, cardRedemptionLimit, upgrade.redeemCard);
+router.get('/staff/tasks', authenticate, requireStaff, upgrade.tasks);
+router.post('/staff/tasks', authenticate, requireCap('staff.manage'), upgrade.createTask);
+router.patch('/staff/tasks/:id', authenticate, requireStaff, upgrade.updateTask);
+
+const policyGate=(key:string)=>async(req:any,res:any,next:any)=>{try{await upgrade.enforcePolicy(req.user.id,key);next();}catch(e:any){res.status(e.status||500).json({error:e.message,code:e.code,feature:key});}};
+router.use(['/documents','/questions','/quizzes','/timetable','/class-events'],authenticate,(req:any,res:any,next:any)=>{
+ const p=req.originalUrl.split('?')[0];
+ const key=p.includes('/documents')?'library.read':p.includes('/questions')||p.includes('/quizzes')?'practice.start':'timetable.view';
+ return policyGate(key)(req,res,next);
+});
 const userKey = (r: any) => String(r.user?.id || r.ip);
 
 // Feature switches: a feature an admin discontinued answers 403 feature_off (staff keep access)
@@ -197,9 +218,9 @@ router.get("/news/chief/overview", authenticate, newsCtrl.requireNewsChief, news
 router.get("/news/chief/posts", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefPosts);
 router.patch("/news/chief/posts/:id", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefModerate);
 router.delete("/news/chief/posts/:id", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefDelete);
-router.get("/news/chief/agents", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefAgents);
-router.patch("/news/chief/agents/:id", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefSetAgent);
-router.delete("/news/chief/agents/:id/duty", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefRemoveDuty);
+router.get("/news/chief/staff", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefStaff);
+router.patch("/news/chief/staff/:id", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefSetAgent);
+router.delete("/news/chief/staff/:id/duty", authenticate, newsCtrl.requireNewsChief, newsCtrl.chiefRemoveDuty);
 router.get("/news/desk/posts", authenticate, newsCtrl.requireNewsDesk, newsCtrl.deskList);
 router.post("/news/desk/posts", authenticate, newsCtrl.requireNewsDesk, newsCtrl.createPost);
 router.patch("/news/desk/posts/:id", authenticate, newsCtrl.requireNewsDesk, newsCtrl.updatePost);
@@ -216,7 +237,11 @@ const utmeMediaUpload = express.raw({ type: () => true, limit: "7mb" });
 router.get("/practice/history", authenticate, practiceCtrl.getHistory);
 router.post("/practice/attempts", authenticate, practiceCtrl.saveAttempt);
 router.post("/practice/history/import", authenticate, practiceCtrl.importHistory);
-router.get("/utme/patches", utmeAdminCtrl.publicPatches);
+router.get('/utme/catalog', authenticate, utmeSessions.catalog);
+router.post('/utme/sessions', authenticate, utmeSessions.start);
+router.get('/admin/utme/bank', authenticate, requireCap('utme.manage'), utmeSessions.adminIndex);
+router.get('/admin/utme/bank/:slug', authenticate, requireCap('utme.manage'), utmeSessions.adminBank);
+router.get("/utme/patches", authenticate, requireCap('utme.manage'), utmeAdminCtrl.publicPatches);
 router.get("/utme/media/:id", utmeAdminCtrl.media);
 router.get("/admin/utme/summary", authenticate, requireCap("utme.manage"), utmeAdminCtrl.summary);
 router.get("/admin/utme/patches", authenticate, requireCap("utme.manage"), utmeAdminCtrl.listPatches);
@@ -266,7 +291,7 @@ router.get("/admin/houses/leader-candidates", authenticate, requireCap("users.ho
 router.patch("/admin/houses/:id", authenticate, requireCap("houses.manage"), aspCtrl.adminUpdateHouse);
 router.post("/admin/houses/:id/leaders", authenticate, requireCap("users.houseLeader"), aspCtrl.addLeader);
 router.delete("/admin/houses/:id/leaders/:userId", authenticate, requireCap("users.houseLeader"), aspCtrl.removeLeader);
-// Student dashboard board (curated by admins and agents with board.manage)
+// Student dashboard board (curated by admins and staff with board.manage)
 router.get("/board", authenticate, boardCtrl.getBoard);
 router.get("/admin/board", authenticate, requireCap("board.manage"), boardCtrl.adminBoard);
 router.post("/admin/board/slides", authenticate, requireCap("board.manage"), boardCtrl.createSlide);
@@ -331,7 +356,7 @@ router.patch("/users/me", authenticate, usersCtrl.updateMe);
 router.get("/users", authenticate, requireStaff, usersCtrl.listUsers);
 router.get("/users/stats", authenticate, requireStaff, usersCtrl.userStats);
 router.get("/users/course-rep-status", authenticate, usersCtrl.courseRepStatus);
-router.post("/users/agents", authenticate, requireCap("staff.manage"), usersCtrl.createAgent);
+router.post("/users/staff", authenticate, requireCap("staff.manage"), usersCtrl.createStaff);
 router.get("/users/:id/materials", authenticate, requireCap("users.view"), sharesCtrl.userMaterials);
 router.get("/users/:id", authenticate, requireCap("users.view"), usersCtrl.getUser);
 router.patch("/users/:id", authenticate, requireStaff, usersCtrl.adminUpdateUser); // field-level checks inside
@@ -440,7 +465,7 @@ router.patch("/enrollments/:id", authenticate, enrollmentsCtrl.updateEnrollment)
 router.delete("/enrollments/:id", authenticate, enrollmentsCtrl.deleteEnrollment);
 router.get("/activity", authenticate, requireCap("activity.view"), activityCtrl.listActivity);
 router.post("/activity", authenticate, activityCtrl.createActivity);
-router.post("/activity/:id/revert", authenticate, requireAdminOrAlpha, requireCap("activity.view"), activityCtrl.revertActivity);
+router.post("/activity/:id/revert", authenticate, requireAdminOrManager, requireCap("activity.view"), activityCtrl.revertActivity);
 router.get("/questions", authenticate, featureCtrl.listQuestions);
 router.post("/questions", authenticate, requireCap("cbt.manage"), featureCtrl.createQuestion);
 router.post("/questions/from-material", authenticate, featureCtrl.createQuestionFromMaterial);

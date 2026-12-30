@@ -22,7 +22,7 @@ function isReversible(action: string) {
 export async function listActivity(req: Request, res: Response) {
   try {
     const userId = req.query.userId ? String(req.query.userId) : undefined;
-    const agentId = req.query.agentId ? String(req.query.agentId) : undefined;
+    const staffId = req.query.staffId ? String(req.query.staffId) : undefined;
     const action = req.query.action ? String(req.query.action) : undefined;
     const from = req.query.from ? new Date(String(req.query.from)) : undefined;
     const to = req.query.to ? new Date(String(req.query.to)) : undefined;
@@ -35,8 +35,8 @@ export async function listActivity(req: Request, res: Response) {
         { meta: { path: ["targetUid"], equals: userId } },
       ];
     }
-    if (agentId) {
-      where.meta = { path: ["targetUid"], equals: agentId };
+    if (staffId) {
+      where.meta = { path: ["targetUid"], equals: staffId };
     }
     if (action) where.action = { contains: action, mode: "insensitive" };
     if (from || to) {
@@ -76,7 +76,7 @@ export async function listActivity(req: Request, res: Response) {
 
 export async function revertActivity(req: Request, res: Response) {
   try {
-    if (!req.user || !["admin", "alphaAgent"].includes(req.user.role)) {
+    if (!req.user || !["admin", "manager"].includes(req.user.role)) {
       return res.status(403).json({ error: "Admin only" });
     }
 

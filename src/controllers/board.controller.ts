@@ -1,7 +1,7 @@
 /**
  * Student dashboard board — the big panel at the top of the student dashboard.
  *
- * Only admins and agents with the "board.manage" permission decide what it shows:
+ * Only admins and staff with the "board.manage" permission decide what it shows:
  *  - message slides: a title, a line of text and an optional button, over a background
  *  - image slides: a full-bleed design with no text at all
  * Settings pick the default background image, whether slides rotate, and how fast.

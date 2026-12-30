@@ -1,7 +1,7 @@
 /**
  * Staff access control.
  *
- *  - Roles set the rank: admin > alphaAgent > agent > everyone else.
+ *  - Roles set the rank: admin > manager > staffMember > everyone else.
  *  - Duties ("staffTags") are add-ons any user can hold on top of their role:
  *      news       → writes and publishes Academicall News
  *      secretary  → runs the Secretariat
@@ -66,15 +66,16 @@ const ALL_STAFF = CAPABILITIES.filter((c) => c.scope === "staff").map((c) => c.k
 const ALL_SECRETARY = CAPABILITIES.filter((c) => c.scope === "secretary").map((c) => c.key);
 
 export const ROLE_DEFAULTS: Record<string, string[]> = {
-  alphaAgent: ALL_STAFF.filter((k) => !["users.delete", "users.secretary", "academics.manage", "users.houseLeader", "houses.manage", "board.manage", "features.pro"].includes(k)),
-  agent: ["users.view", "documents.review", "documents.manage", "courses.manage", "cbt.manage", "utme.manage", "announcements.publish", "feeds.moderate", "moderation.manage", "tests.manage", "requests.review"],
+  manager: ALL_STAFF.filter((k) => !["users.delete", "users.secretary", "academics.manage", "users.houseLeader", "houses.manage", "board.manage", "features.pro"].includes(k)),
+  editor: ["documents.manage", "courses.manage", "cbt.manage", "utme.manage", "announcements.publish", "board.manage"],
+  support: ["users.view", "support.tickets", "requests.review"],
 };
 export const TAG_DEFAULTS: Record<string, string[]> = {
   secretary: ["secretariat.records", "secretariat.activity"],
 };
 export const TAGS = ["news", "secretary", "newsChief", "houseLeader"] as const;
 
-const RANK: Record<string, number> = { admin: 4, alphaAgent: 3, agent: 2 };
+const RANK: Record<string, number> = { admin: 4, manager: 3, support: 2, editor: 2 };
 export const rank = (role?: string | null) => RANK[role || ""] || 1;
 export const isStaffRole = (role?: string | null) => rank(role) >= 2;
 

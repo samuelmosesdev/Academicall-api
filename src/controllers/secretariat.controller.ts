@@ -83,7 +83,7 @@ export const overview = handle(async (req, res) => {
     prisma.paymentClaim.count({ where: { status: "pending" } }),
     prisma.user.count({ where: { createdAt: { gte: weekAgo }, status: { not: "deleted" } } }),
     prisma.user.findMany({
-      where: { status: "active", OR: [{ role: { in: ["admin", "alphaAgent", "agent"] } }, { staffTags: { isEmpty: false } }] },
+      where: { status: "active", OR: [{ role: { in: ["admin", "manager", "support", "editor"] } }, { staffTags: { isEmpty: false } }] },
       select: { id: true, name: true, email: true, role: true, staffTags: true, lastActiveAt: true, photoUrl: true },
       orderBy: { lastActiveAt: { sort: "desc", nulls: "last" } },
       take: 12,

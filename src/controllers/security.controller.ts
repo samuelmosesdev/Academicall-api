@@ -185,7 +185,7 @@ export const myLogins = handle(async (req, res) => {
 export const adminOverview = handle(async (req, res) => {
   const settings = await getSecuritySettings(true);
   const staff = await prisma.user.findMany({
-    where: { role: { in: ["admin", "alphaAgent", "agent"] }, status: "active" },
+    where: { role: { in: ["admin", "manager", "support", "editor"] }, status: "active" },
     select: { id: true, name: true, email: true, role: true, twoFactorMethod: true, twoFactorEnabledAt: true, lastActiveAt: true },
     orderBy: [{ role: "asc" }, { name: "asc" }],
   });
@@ -215,7 +215,7 @@ export const adminSaveSettings = handle(async (req, res) => {
   await saveSecuritySettings(value);
   await audit(req.user, requireStaff2fa ? "security.require_2fa_on" : "security.require_2fa_off", null);
   if (requireStaff2fa) {
-    const pending = await prisma.user.findMany({ where: { role: { in: ["admin", "alphaAgent", "agent"] }, status: "active", twoFactorMethod: null }, select: { id: true } });
+    const pending = await prisma.user.findMany({ where: { role: { in: ["admin", "manager", "support", "editor"] }, status: "active", twoFactorMethod: null }, select: { id: true } });
     await notifyMany(pending.map((p) => p.id), {
       type: "security", title: "Turn on two-step sign-in",
       body: "Staff accounts now need two-step sign-in. You'll be asked to set it up the next time you open Academicall.",

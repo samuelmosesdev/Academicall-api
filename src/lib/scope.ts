@@ -54,7 +54,7 @@ export function programmeScopeKey(institutionId: string | null | undefined, scop
 }
 
 export function isStaffRole(role?: string | null) {
-  return ["admin", "alphaAgent", "agent"].includes(String(role || ""));
+  return ["admin", "manager", "support", "editor"].includes(String(role || ""));
 }
 
 export function displayName(user: { name?: string | null; email?: string | null } | null | undefined) {

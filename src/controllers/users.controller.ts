@@ -23,8 +23,7 @@ const GROUPS: Record<string, any> = {
   courseReps: { role: "courseRep" },
   news: { staffTags: { has: "news" } },
   secretaries: { staffTags: { has: "secretary" } },
-  agents: { role: { in: ["agent", "alphaAgent"] } },
-  staff: { role: { in: ["admin", "alphaAgent", "agent"] } },
+  staff: { role: { in: ["admin", "manager", "support", "editor"] } },
   admins: { role: "admin" },
 };
 
@@ -279,7 +278,7 @@ export async function updateMe(req: Request, res: Response) {
     }
 
     // Course-rep scope is assigned by staff; a user cannot widen it themselves.
-    if (body.courseRepMeta !== undefined && !["admin", "alphaAgent", "agent"].includes(current.role)) {
+    if (body.courseRepMeta !== undefined && !["admin", "manager", "support", "editor"].includes(current.role)) {
       delete (body as any).courseRepMeta;
     }
 
@@ -384,7 +383,7 @@ export async function updateMe(req: Request, res: Response) {
 }
 
 const adminUpdateSchema = z.object({
-  role: z.enum(["admin", "alphaAgent", "agent", "courseRep", "newsAgent", "user", "aspirant"]).optional(),
+  role: z.enum(["admin", "manager", "support", "editor", "courseRep", "newsAgent", "user", "aspirant"]).optional(),
   plan: z.enum(["free", "pro", "annual"]).optional(),
   status: z.enum(["active", "suspended", "deleted"]).optional(),
   name: z.string().optional(),
@@ -406,7 +405,7 @@ const adminUpdateSchema = z.object({
 });
 
 class Forbidden extends Error { status = 403; }
-const STAFF_ROLES = ["admin", "alphaAgent", "agent"];
+const STAFF_ROLES = ["admin", "manager", "support", "editor"];
 
 /**
  * Staff edit a user. Every field is checked against the editor's capabilities,
@@ -605,19 +604,19 @@ export async function adminResetPassword(req: Request, res: Response) {
   }
 }
 
-const createAgentSchema = z.object({
+const createStaffSchema = z.object({
   email: z.string().trim().email().transform((value) => value.toLowerCase()),
   password: z.string().min(6),
   name: z.string().trim().min(1).optional(),
-  role: z.enum(["agent", "alphaAgent"]),
-  /** Optional: exactly what this agent may do (defaults for the role otherwise) */
+  role: z.enum(["support", "manager", "editor"]),
+  /** Optional: exactly what this staffMember may do (defaults for the role otherwise) */
   permissions: z.array(z.string()).nullable().optional(),
   tags: z.array(z.enum(["news", "secretary"])).optional(),
 });
 
-export async function createAgent(req: Request, res: Response) {
+export async function createStaff(req: Request, res: Response) {
   try {
-    const body = createAgentSchema.parse(req.body);
+    const body = createStaffSchema.parse(req.body);
     const existing = await prisma.user.findUnique({ where: { email: body.email } });
     if (existing) return res.status(409).json({ error: "Email already registered" });
     const user = await prisma.user.create({
@@ -629,7 +628,7 @@ export async function createAgent(req: Request, res: Response) {
         emailVerified: true,
         profileComplete: true,
         mustChangePassword: true,
-        agentDomain: body.email.split("@")[1],
+        staffDomain: body.email.split("@")[1],
         createdByAdmin: true,
         createdByUid: req.user?.id,
         staffTags: body.tags || [],
@@ -642,7 +641,7 @@ export async function createAgent(req: Request, res: Response) {
     if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors });
     if ((err as any)?.status === 400) return res.status(400).json({ error: (err as Error).message });
     console.error(err);
-    return res.status(500).json({ error: "Could not create agent" });
+    return res.status(500).json({ error: "Could not create staffMember" });
   }
 }
 
@@ -695,7 +694,7 @@ const accessSchema = z.object({
 
 /**
  * Duties and permissions for one person.
- *  - News duty: anyone with users.news (admins, and Alpha Agents by default).
+ *  - News duty: anyone with users.news (admins, and Managers by default).
  *  - Secretary duty: users.secretary (admins; grantable).
  *  - Permissions: admins only.
  */
@@ -751,7 +750,7 @@ export async function updateAccess(req: Request, res: Response) {
 /** Everyone with staff power or a duty, with what they can do. */
 export async function listStaffAccess(_req: Request, res: Response) {
   const people = await prisma.user.findMany({
-    where: { status: { not: "deleted" }, OR: [{ role: { in: ["admin", "alphaAgent", "agent"] } }, { staffTags: { isEmpty: false } }] },
+    where: { status: { not: "deleted" }, OR: [{ role: { in: ["admin", "manager", "support", "editor"] } }, { staffTags: { isEmpty: false } }] },
     select: { id: true, name: true, email: true, role: true, status: true, staffTags: true, permissions: true, photoUrl: true, lastActiveAt: true, mustChangePassword: true },
     orderBy: [{ role: "asc" }, { name: "asc" }],
     take: 500,

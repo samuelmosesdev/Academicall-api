@@ -127,7 +127,7 @@ export async function deleteEvent(req: Request, res: Response) { if (!req.user) 
 
 const classEventSchema = z.object({ title: z.string().min(1), courseCode: z.string().optional().nullable(), venue: z.string().optional().nullable(), notes: z.string().optional().nullable(), startsAt: z.coerce.date(), endsAt: z.coerce.date().optional().nullable(), faculty: z.string().optional().nullable(), department: z.string().optional().nullable(), program: z.string().trim().min(1), level: z.string().optional().nullable(), institutionId: z.string().min(1).nullable().optional() });
 function normalizeScope(value: unknown) { return String(value || "").trim().toLowerCase().replace(/\s+/g, " "); }
-function hasGlobalInstitutionAccess(role: string) { return role === "admin" || role === "alphaAgent"; }
+function hasGlobalInstitutionAccess(role: string) { return role === "admin" || role === "manager"; }
 function levelsMatch(first: unknown, second: unknown) {
   const a = normalizeScope(first).replace(/\s*level\s*/g, "");
   const b = normalizeScope(second).replace(/\s*level\s*/g, "");
@@ -178,7 +178,7 @@ export async function listClassEvents(req: Request, res: Response) {
 }
 export async function createClassEvent(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
-  if (!["admin", "alphaAgent", "agent", "courseRep"].includes(req.user.role)) return res.status(403).json({ error: "Only Course Reps and staff can schedule class events" });
+  if (!["admin", "manager", "support", "courseRep"].includes(req.user.role)) return res.status(403).json({ error: "Only Course Reps and staff can schedule class events" });
   try {
     const body = classEventSchema.parse(req.body);
     const targetScope = body.program;
@@ -222,7 +222,7 @@ export async function deleteClassEvent(req: Request, res: Response) {
 }
 
 const claimSchema = z.object({ plan: z.string().optional(), reference: z.string().optional(), amount: z.number().int().optional(), meta: z.any().optional() });
-export async function listClaims(req: Request, res: Response) { if (!req.user) return res.status(401).json({ error: "Unauthenticated" }); const claims = await prisma.paymentClaim.findMany({ where: ["admin", "alphaAgent", "agent"].includes(req.user.role) ? undefined : { userId: req.user.id }, include: { user: { select: { id: true, name: true, email: true, uniqueId: true, plan: true } } }, orderBy: { createdAt: "desc" }, take: 100 }); res.json({ claims }); }
+export async function listClaims(req: Request, res: Response) { if (!req.user) return res.status(401).json({ error: "Unauthenticated" }); const claims = await prisma.paymentClaim.findMany({ where: ["admin", "manager", "support", "editor"].includes(req.user.role) ? undefined : { userId: req.user.id }, include: { user: { select: { id: true, name: true, email: true, uniqueId: true, plan: true } } }, orderBy: { createdAt: "desc" }, take: 100 }); res.json({ claims }); }
 export async function createClaim(req: Request, res: Response) { if (!req.user) return res.status(401).json({ error: "Unauthenticated" }); try { const claim = await prisma.paymentClaim.create({ data: { ...claimSchema.parse(req.body), userId: req.user.id, status: "awaiting_review" } }); res.status(201).json({ claim }); } catch (err) { if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors }); res.status(500).json({ error: "Claim failed" }); } }
 export async function approveClaim(req: Request, res: Response) { const claim = await prisma.paymentClaim.update({ where: { id: String(req.params.id) }, data: { status: "activated" } }); await prisma.user.update({ where: { id: claim.userId }, data: { plan: "pro" } }); res.json({ claim }); }
 
@@ -340,7 +340,7 @@ export async function listFeedPosts(req: Request, res: Response) {
 }
 export async function createFeedPost(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
-  if (!["admin", "alphaAgent", "agent", "courseRep"].includes(req.user.role)) return res.status(403).json({ error: "Insufficient permissions to create feed posts" });
+  if (!["admin", "manager", "support", "courseRep"].includes(req.user.role)) return res.status(403).json({ error: "Insufficient permissions to create feed posts" });
   try {
     const body = postSchema.parse(req.body);
     const targetScope = String(body.program || "").trim();

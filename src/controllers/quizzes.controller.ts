@@ -96,7 +96,7 @@ export async function getQuiz(req: Request, res: Response) {
     if (!quiz) return res.status(404).json({ error: "Quiz not found" });
 
     const isOwner = quiz.userId === req.user!.id;
-    const isStaff = ["admin", "alphaAgent", "agent"].includes(req.user!.role);
+    const isStaff = ["admin", "manager", "support", "editor"].includes(req.user!.role);
 
     if (!isOwner && !isStaff) {
       return res.status(403).json({ error: "Forbidden" });

@@ -46,7 +46,7 @@ export async function saveSecuritySettings(value: SecuritySettings) {
 
 // ── Request details ─────────────────────────────────────────────────────────
 export const clientIp = (req: Request) => String((req.headers["x-forwarded-for"] as string)?.split(",")[0] || req.ip || "").trim().slice(0, 64) || null;
-export const clientUa = (req: Request) => String(req.headers["user-agent"] || "").slice(0, 300) || null;
+export const clientUa = (req: Request) => String(req.headers["user-staffMember"] || "").slice(0, 300) || null;
 export function clientPlatform(req: Request) {
   const p = String(req.headers["x-client-platform"] || req.body?.platform || "").toLowerCase();
   if (["android", "ios", "web"].includes(p)) return p;

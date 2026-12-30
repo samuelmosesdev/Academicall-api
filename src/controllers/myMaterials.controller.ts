@@ -17,7 +17,7 @@ import { getFeatureState, offFor } from "../lib/features";
 export const MY_MATERIALS_LIMITS = { maxFiles: 500, maxFileMb: 25, maxFolders: 200, maxDepth: 4 };
 const COLORS = ["violet", "lemon", "aqua", "sand", "rose", "ink"] as const;
 
-const STAFF = ["admin", "alphaAgent", "agent"];
+const STAFF = ["admin", "manager", "support", "editor"];
 
 /** Can this user upload personal materials right now? */
 export async function personalUploadAccess(userId: string, role?: string) {

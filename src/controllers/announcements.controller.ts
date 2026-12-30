@@ -28,7 +28,7 @@ function levelsMatch(first: unknown, second: unknown) {
 }
 
 export async function listAnnouncements(req: Request, res: Response) {
-  const isStaff = ["admin", "alphaAgent", "agent"].includes(req.user?.role || "");
+  const isStaff = ["admin", "manager", "support", "editor"].includes(req.user?.role || "");
   const user = req.user && !isStaff ? await prisma.user.findUnique({
     where: { id: req.user.id },
     select: { role: true, faculty: true, department: true, program: true, level: true, courseRepMeta: true },
@@ -56,7 +56,7 @@ export async function listAnnouncements(req: Request, res: Response) {
 
 export async function createAnnouncement(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
-  if (!["admin", "alphaAgent", "agent", "courseRep"].includes(req.user.role)) {
+  if (!["admin", "manager", "support", "courseRep"].includes(req.user.role)) {
     return res.status(403).json({ error: "Only Course Reps and staff can create announcements" });
   }
   try {

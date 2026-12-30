@@ -370,7 +370,7 @@ export async function metaFor(rawPath: string): Promise<OgMeta> {
     "/privacy": ["Privacy policy · Academicall", "How Academicall collects, uses and protects your information."],
   };
   if (STATIC[p]) return { ...base, title: STATIC[p][0], description: STATIC[p][1] };
-  if (p.startsWith("/dashboard") || p.startsWith("/admin") || p.startsWith("/agent") || p.startsWith("/secretariat")) {
+  if (p.startsWith("/dashboard") || p.startsWith("/admin") || p.startsWith("/staff") || p.startsWith("/secretariat")) {
     return { ...base, title: "Academicall", description: "Sign in to continue.", url: SITE + "/" };
   }
   return base;

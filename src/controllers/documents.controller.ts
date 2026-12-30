@@ -8,11 +8,11 @@ import { hasCap } from "../lib/access";
 import { MY_MATERIALS_LIMITS, personalUploadAccess } from "./myMaterials.controller";
 
 function isStaff(role?: string) {
-  return ["admin", "alphaAgent", "agent"].includes(role || "");
+  return ["admin", "manager", "support", "editor"].includes(role || "");
 }
 
 function hasGlobalInstitutionAccess(role?: string) {
-  return role === "admin" || role === "alphaAgent";
+  return role === "admin" || role === "manager";
 }
 
 async function canAccessInstitution(

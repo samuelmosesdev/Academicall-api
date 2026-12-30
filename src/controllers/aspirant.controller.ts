@@ -5,7 +5,7 @@
  *  - Each institution has one Aspirant House; choosing an institution makes you a member.
  *  - House Leaders (duty "houseLeader", houses picked by an admin) start threads, pin them,
  *    mention members and manage membership. Members reply.
- *  - Admins (and agents with aspirants.* / houses.manage) see every aspirant and every house.
+ *  - Admins (and staff with aspirants.* / houses.manage) see every aspirant and every house.
  */
 import { Request, Response } from "express";
 import { assertNotMuted } from "../lib/moderation";
@@ -590,7 +590,7 @@ export const addLeader = handle(async (req, res) => {
   if (!house) throw new HttpError(404, "House not found");
   const user = await prisma.user.findUnique({ where: { id: userId } });
   if (!user || user.status !== "active") throw new HttpError(404, "Person not found");
-  if (user.role === "aspirant") throw new HttpError(400, "Aspirants can't be House Leaders. Pick a student or an agent.");
+  if (user.role === "aspirant") throw new HttpError(400, "Aspirants can't be House Leaders. Pick a student or an staffMember.");
   if (!(user.staffTags || []).includes("houseLeader")) {
     await prisma.user.update({ where: { id: user.id }, data: { staffTags: [...new Set([...(user.staffTags || []), "houseLeader"])] } });
   }

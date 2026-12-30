@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { pushConfigured } from "../lib/push";
 
-const staffRoles = ["admin", "alphaAgent", "agent"];
+const staffRoles = ["admin", "manager", "support", "editor"];
 
 /**
  * Which of the latest published announcements this person has already read.

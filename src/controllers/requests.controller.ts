@@ -109,7 +109,7 @@ export async function updateProfileChangeRequest(req: Request, res: Response) {
     const body = profileChangeSchema.partial().parse(req.body);
     const current = await prisma.profileChangeRequest.findUnique({ where: { id: String(req.params.id) } });
     if (!current) return res.status(404).json({ error: "Profile change request not found" });
-    if (!["admin", "alphaAgent", "agent"].includes(req.user.role) && current.userId !== req.user.id) return res.status(403).json({ error: "Forbidden" });
+    if (!["admin", "manager", "support", "editor"].includes(req.user.role) && current.userId !== req.user.id) return res.status(403).json({ error: "Forbidden" });
     if (body.status === "approved") {
       const fieldRaw = String(current.field || "").trim();
       const fieldKey = fieldRaw.toLowerCase().replace(/\s+/g, "");
@@ -213,7 +213,7 @@ export async function updateProfileChangeRequest(req: Request, res: Response) {
 }
 
 export async function deleteProfileChangeRequest(req: Request, res: Response) {
-  if (!req.user || !["admin", "alphaAgent", "agent"].includes(req.user.role)) return res.status(403).json({ error: "Forbidden" });
+  if (!req.user || !["admin", "manager", "support", "editor"].includes(req.user.role)) return res.status(403).json({ error: "Forbidden" });
   await prisma.profileChangeRequest.delete({ where: { id: String(req.params.id) } });
   res.status(204).send();
 }

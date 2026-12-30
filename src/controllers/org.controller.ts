@@ -19,7 +19,7 @@ import { grantable } from "../lib/access";
 import { notifyMany } from "../lib/notify";
 import { DEFAULT_OFFICES, ORG_ROLES, OrgRole, POSITIONS } from "../lib/orgPositions";
 
-const STAFF_ROLES: Array<"agent" | "alphaAgent"> = ["agent", "alphaAgent"];
+const STAFF_ROLES: Array<"support" | "manager" | "editor"> = ["support", "manager", "editor"];
 const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 const STATUSES = ["todo", "in_progress", "blocked", "done"] as const;
 const HEAD_ROLES: OrgRole[] = ["director", "hod"];
@@ -278,7 +278,7 @@ const staffBase = {
   positionKey: z.string().optional(),
   positionTitle: z.string().trim().max(120).optional().nullable(),
   orgRole: z.enum(ORG_ROLES as [OrgRole, ...OrgRole[]]).optional().nullable(),
-  role: z.enum(["agent", "alphaAgent"]).optional(),
+  role: z.enum(["support", "manager", "editor"]).optional(),
   officeId: z.string().optional().nullable(),
   supervisorId: z.string().optional().nullable(),
   permissions: z.array(z.string()).optional().nullable(),
@@ -319,7 +319,7 @@ export const createStaff = handle(async (req, res) => {
   const b = createStaffSchema.parse(req.body);
   if (await prisma.user.findUnique({ where: { email: b.email }, select: { id: true } })) throw new HttpError(409, "That email is already registered");
   const pos = positionOf(b.positionKey);
-  const role = b.role ?? pos?.role ?? "agent";
+  const role = b.role ?? pos?.role ?? "support";
   const tags = b.tags ?? pos?.tags ?? [];
   const orgRole = b.orgRole ?? pos?.orgRole ?? "officer";
   const caps = b.permissions ?? pos?.caps ?? null;
@@ -331,7 +331,7 @@ export const createStaff = handle(async (req, res) => {
       passwordHash: await bcrypt.hash(tempPassword, 12),
       emailVerified: true, profileComplete: true,
       mustChangePassword: true, // they must choose their own password at first sign-in
-      agentDomain: b.email.split("@")[1], createdByAdmin: true, createdByUid: me(req).id,
+      staffDomain: b.email.split("@")[1], createdByAdmin: true, createdByUid: me(req).id,
       staffTags: tags, orgRole, positionTitle: b.positionTitle ?? pos?.title ?? null,
       officeId: b.officeId || null, supervisorId: b.supervisorId || null,
       ...(caps ? { permissions: allowedPerms(role, tags, caps) } : {}),

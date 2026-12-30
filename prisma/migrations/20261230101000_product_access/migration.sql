@@ -1,0 +1,4 @@
+CREATE TABLE feature_policies ("key" TEXT PRIMARY KEY, "access" TEXT NOT NULL DEFAULT 'free' CHECK ("access" IN ('free','premium','disabled')), "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
+INSERT INTO feature_policies ("key") VALUES ('utme.subjects'),('utme.questions'),('library.read'),('practice.start'),('timetable.view') ON CONFLICT DO NOTHING;
+CREATE TABLE access_cards ("id" TEXT PRIMARY KEY, "codeHash" TEXT UNIQUE NOT NULL, "lastFour" TEXT NOT NULL, "assignedEmail" TEXT NOT NULL, "plan" "Plan" NOT NULL DEFAULT 'pro', "days" INTEGER NOT NULL DEFAULT 30 CHECK ("days">0), "status" TEXT NOT NULL DEFAULT 'issued' CHECK ("status" IN ('issued','revoked','redeemed')), "expiresAt" TIMESTAMP(3) NOT NULL, "createdById" TEXT NOT NULL, "redeemedById" TEXT, "redeemedAt" TIMESTAMP(3), "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX access_cards_email_status ON access_cards ("assignedEmail", "status");

@@ -35,9 +35,9 @@ async function saveRow(tx: any, target: Target, id: string, data: any) {
 }
 
 export function canSeeScoped(user: ScopedUser, row: { institutionId?: string | null; department?: string | null; level?: string | null }) {
-  if (user.role === "admin" || user.role === "alphaAgent") return true;
+  if (user.role === "admin" || user.role === "manager") return true;
   if ((row.institutionId || "uofa") !== institutionOf(user)) return false;
-  if (user.role === "agent") return true;
+  if (user.role === "support") return true;
   if (row.department && norm(row.department) !== norm(programmeScope(user))) return false;
   const meta = (user.courseRepMeta || {}) as Record<string, unknown>;
   const userLevel = String(meta.level || user.level || "");

@@ -113,7 +113,7 @@ export const block = handle(async (req, res) => {
   if (id === me(req)) throw new HttpError(400, "You can't block yourself.");
   const t = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
   if (!t) throw new HttpError(404, "Person not found");
-  if (["admin", "alphaAgent", "agent"].includes(t.role)) throw new HttpError(400, "Staff accounts can't be blocked. Report the message instead.");
+  if (["admin", "manager", "support", "editor"].includes(t.role)) throw new HttpError(400, "Staff accounts can't be blocked. Report the message instead.");
   await prisma.userBlock.upsert({ where: { blockerId_blockedId: { blockerId: me(req), blockedId: id } }, create: { blockerId: me(req), blockedId: id }, update: {} });
   res.json({ ok: true });
 });
