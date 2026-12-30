@@ -269,7 +269,6 @@ export async function studyCard(g: StudyCardInput) {
     ),
   ], { footer: "Join on academicall.site" }));
 }
-export const defaultCardPng = (kind: "site" | "news") => render(defaultCard(kind));
 
 export async function newsImage(req: Request, res: Response) {
   const slug = String(req.params.slug).replace(/\.(png|jpe?g)$/i, "");

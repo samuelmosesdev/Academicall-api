@@ -34,7 +34,6 @@ export const CAPABILITIES = [
   { key: "houses.manage", group: "Aspirants", scope: "staff", label: "Manage houses", hint: "Edit Aspirant Houses and moderate any house" },
   { key: "board.manage", group: "Content", scope: "staff", label: "Dashboard board", hint: "Choose the messages, images and slides on the student dashboard" },
   // Content
-  { key: "documents.review", group: "Content", scope: "staff", label: "Review materials", hint: "Approve or reject uploaded materials" },
   { key: "documents.manage", group: "Content", scope: "staff", label: "Manage materials", hint: "Edit, remove and restore materials" },
   { key: "files.center", group: "Content", scope: "staff", label: "Document Center", hint: "See every upload, including deleted ones, and restore them" },
   { key: "courses.manage", group: "Content", scope: "staff", label: "Manage courses", hint: "Create and edit courses" },

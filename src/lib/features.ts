@@ -47,8 +47,6 @@ export const FEATURES = [
   { key: "news", label: "News", group: "Everyone", hint: "Academicall News, the News desk and subscriptions", api: ["/news"] },
   { key: "vault", label: "Vault", group: "Everyone", hint: "PIN-locked personal Vault", api: ["/vault"] },
   { key: "upgrade", label: "Pro upgrade", group: "Everyone", hint: "Pro upgrade page and Pro prompts", api: ["/subscriptions", "/billing"] },
-  { key: "results", label: "CGPA & results", group: "Students", hint: "CGPA calculator and semester results", api: ["/me/results"] },
-  { key: "downloads", label: "Offline downloads", group: "Everyone", hint: "Download materials and UTME packs to use without data", api: [] },
   { key: "tests", label: "General tests", group: "Everyone", hint: "Tests set by staff for chosen students or aspirants", api: ["/tests"] },
   { key: "search", label: "Search", group: "Everyone", hint: "The search box across courses, materials, groups, news and past questions", api: ["/search"] },
   { key: "secretariat", label: "Secretariat", group: "Staff tools", hint: "Secretariat records for people with the Secretary duty", api: ["/secretariat"] },

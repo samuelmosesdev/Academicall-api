@@ -643,7 +643,7 @@ async function main() {
       assert.equal(r.role, "courseRep");
       assert.deepEqual(r.staffTags, ["news"]);
       assert.equal((await call(alpha.token, "PUT", `/users/${student.id}/access`, { tags: { secretary: true } })).status, 403, "secretary is the admin's call by default");
-      assert.equal((await call(alpha.token, "PUT", `/users/${beta.id}/access`, { permissions: ["documents.review"] })).status, 403, "only admins set permissions");
+      assert.equal((await call(alpha.token, "PUT", `/users/${beta.id}/access`, { permissions: ["documents.manage"] })).status, 403, "only admins set permissions");
       assert.equal((await call(beta.token, "PUT", `/users/${student.id}/access`, { tags: { news: true } })).status, 403, "agents can't by default");
     });
 
@@ -652,10 +652,10 @@ async function main() {
       const narrowed = await call(admin.token, "PUT", `/users/${beta.id}/access`, { permissions: ["courses.manage", "users.password"] });
       assert.equal(narrowed.status, 200, JSON.stringify(narrowed.data));
       assert.deepEqual(narrowed.data.user.capabilities.sort(), ["courses.manage", "users.password"]);
-      assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 403, "review was taken away");
+      assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 404, "approval route has been retired");
       assert.equal((await call(admin.token, "PUT", `/users/${beta.id}/access`, { permissions: ["staff.manage"] })).status, 400, "admin-only powers can't be granted");
       assert.equal((await call(admin.token, "PUT", `/users/${beta.id}/access`, { permissions: null })).status, 200, "back to defaults");
-      assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 403, "Support defaults do not include content review");
+      assert.equal((await call(beta.token, "POST", `/documents/${doc.id}/approve`, {})).status, 404, "approval route stays retired for every role");
       const staff = await call(admin.token, "GET", "/access/staff");
       assert.ok(staff.data.people.some((p) => p.id === rep.id && p.staffTags.includes("news")), "duty holders are listed with staff");
     });
@@ -704,7 +704,7 @@ async function main() {
       await call(student.token, "PATCH", `/documents/${doc.id}`, { status: "approved", title: "Sneaky upload v2" });
       const row = await prisma.document.findUnique({ where: { id: doc.id } });
       assert.equal(row.status, "pending");
-      assert.equal(row.title, "Sneaky upload v2");
+      assert.equal(row.title, "Sneaky upload");
     });
 
     await test("vault recovery: admins restore trashed files; opening one needs a reason, is audited, and sends no notification", async () => {

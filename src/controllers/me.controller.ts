@@ -1,6 +1,6 @@
 /**
  * The signed-in person's own controls: push devices and notification
- * preferences, privacy, blocked people, CGPA results, UTME goals and a copy of
+ * preferences, privacy, blocked people, UTME goals and a copy of
  * their data.
  */
 import { z } from "zod";
@@ -122,65 +122,6 @@ export const block = handle(async (req, res) => {
 export const unblock = handle(async (req, res) => {
   await prisma.userBlock.deleteMany({ where: { blockerId: me(req), blockedId: String(req.params.userId) } });
   res.json({ ok: true });
-});
-
-// ── CGPA / results ──────────────────────────────────────────────────────────
-const GRADES = ["A", "B", "C", "D", "E", "F"] as const;
-const resultRow = z.object({
-  id: z.string().uuid().optional(),
-  courseCode: z.string().trim().min(2).max(20).transform((s) => s.toUpperCase().replace(/\s+/g, " ")),
-  courseTitle: z.string().trim().max(160).optional().nullable(),
-  units: z.number().int().min(0).max(30),
-  grade: z.enum(GRADES),
-});
-const semesterBody = z.object({
-  session: z.string().trim().regex(/^\d{4}\/\d{4}$/, "Session looks like 2025/2026"),
-  semester: z.enum(["first", "second", "third"]),
-  rows: z.array(resultRow).max(40),
-});
-
-/** GET /me/results — every semester, plus the grading scale they picked. */
-export const listResults = handle(async (req, res) => {
-  const [rows, u] = await Promise.all([
-    prisma.academicResult.findMany({ where: { userId: me(req) }, orderBy: [{ session: "asc" }, { semester: "asc" }, { courseCode: "asc" }] }),
-    prisma.user.findUnique({ where: { id: me(req) }, select: { settings: true } }),
-  ]);
-  const s = (u?.settings as any) || {};
-  res.json({ items: rows, scale: s.gradeScale === 4 ? 4 : 5, target: typeof s.cgpaTarget === "number" ? s.cgpaTarget : null, plannedUnits: s.cgpaPlannedUnits ?? null });
-});
-
-/** PUT /me/results/semester — replace one semester's courses. */
-export const saveSemester = handle(async (req, res) => {
-  const b = semesterBody.parse(req.body);
-  const seen = new Set<string>();
-  for (const r of b.rows) {
-    if (seen.has(r.courseCode)) throw new HttpError(400, `${r.courseCode} is listed twice in this semester.`);
-    seen.add(r.courseCode);
-  }
-  await prisma.$transaction([
-    prisma.academicResult.deleteMany({ where: { userId: me(req), session: b.session, semester: b.semester } }),
-    prisma.academicResult.createMany({
-      data: b.rows.map((r) => ({ userId: me(req), session: b.session, semester: b.semester, courseCode: r.courseCode, courseTitle: r.courseTitle || null, units: r.units, grade: r.grade })),
-    }),
-  ]);
-  const items = await prisma.academicResult.findMany({ where: { userId: me(req), session: b.session, semester: b.semester }, orderBy: { courseCode: "asc" } });
-  res.json({ items });
-});
-
-/** DELETE /me/results/semester?session=&semester= */
-export const deleteSemester = handle(async (req, res) => {
-  const session = String(req.query.session || ""), semester = String(req.query.semester || "");
-  await prisma.academicResult.deleteMany({ where: { userId: me(req), session, semester } });
-  res.json({ ok: true });
-});
-
-/** PUT /me/results/settings { scale, target, plannedUnits } */
-export const saveResultSettings = handle(async (req, res) => {
-  const b = z.object({ scale: z.union([z.literal(4), z.literal(5)]), target: z.number().min(0).max(5).nullable().optional(), plannedUnits: z.number().int().min(0).max(400).nullable().optional() }).parse(req.body);
-  const u = await prisma.user.findUnique({ where: { id: me(req) }, select: { settings: true } });
-  const settings = { ...((u?.settings as any) || {}), gradeScale: b.scale, cgpaTarget: b.target ?? null, cgpaPlannedUnits: b.plannedUnits ?? null };
-  await prisma.user.update({ where: { id: me(req) }, data: { settings } });
-  res.json({ scale: b.scale, target: b.target ?? null, plannedUnits: b.plannedUnits ?? null });
 });
 
 // ── Data ────────────────────────────────────────────────────────────────────

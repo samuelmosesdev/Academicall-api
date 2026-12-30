@@ -22,7 +22,7 @@ async function makeUser(role, institutionId = institutions[0], permissions) {
 }
 async function request(path, actor, body, method = 'POST') {
   const response = await fetch(base+path, { method, headers: { 'Content-Type': 'application/json', ...(actor ? { Authorization: 'Bearer '+actor.token } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-  return { status: response.status, data: await response.json() };
+  return { status: response.status, data: response.status === 204 ? null : await response.json() };
 }
 const choice = (extra = {}) => ({ firstChoice: { institutionId: institutions[0], programId: key+'-program', course: 'Computer Science', ...extra }, secondChoice: null });
 before(async () => {
@@ -32,11 +32,11 @@ before(async () => {
   await prisma.program.create({ data: { id:key+'-program', name:'Computer Science', departmentId:key+'-department' } });
   admin = await makeUser('admin'); aspirant = await makeUser('aspirant'); student = await makeUser('user');
   rep = await makeUser('courseRep');
-  await prisma.user.update({where:{id:rep.id},data:{autoPublish:false,courseRepMeta:{program:'Computer Science',level:'100 Level'}}});
+  await prisma.user.update({where:{id:rep.id},data:{courseRepMeta:{program:'Computer Science',level:'100 Level'}}});
   await prisma.user.update({where:{id:student.id},data:{program:'Computer Science',level:'100 Level'}});
   await prisma.course.create({data:{id:key+'-course',title:'Computer Science',code:'CSC101',department:'Computer Science',level:'100 Level'}});
   await prisma.departmentCourse.create({data:{departmentId:key+'-department',courseId:key+'-course'}});
-  reviewer = await makeUser('agent',institutions[0],['documents.review']); outsider = await makeUser('agent',institutions[1],['documents.review']);
+  reviewer = await makeUser('editor',institutions[0],['documents.manage']); outsider = await makeUser('editor',institutions[1],['documents.manage']);
   doc = await prisma.document.create({ data: { title:'Local improvement regression material', fileName:'lecture.pdf', fileUrl:'https://example.invalid/lecture.pdf', status:'pending', uploadedById:admin.id, institutionId:institutions[0] } });
   server = app.listen(0,'127.0.0.1'); await new Promise(resolve => server.once('listening',resolve)); base = `http://127.0.0.1:${server.address().port}/api/v1`;
 });
@@ -46,6 +46,7 @@ after(async () => {
   await prisma.document.deleteMany({where:{uploadedById:{in:userIds}}});
   await prisma.feedPost.deleteMany({where:{authorId:{in:userIds}}});
   await prisma.course.deleteMany({where:{id:key+'-course'}});
+  await prisma.request.deleteMany({where:{requesterUid:{in:userIds}}});
   await prisma.user.deleteMany({where:{id:{in:userIds}}});
   await prisma.institution.deleteMany({where:{id:{in:institutions}}});
   await prisma.$disconnect();
@@ -71,29 +72,29 @@ test('self-service requires authentication and aspirant role; admin edits share 
   assert.equal((await request('/admin/aspirants/'+aspirant.id,admin,choice({course:'Forged course'}),'PATCH')).status,400);
   assert.equal((await request('/admin/aspirants/'+aspirant.id,admin,choice(),'PATCH')).status,200);
 });
-test('document review rejects unauthenticated, unprivileged and cross-institution requests',async () => {
-  const path='/documents/'+doc.id+'/approve';
-  assert.equal((await request(path,null,{status:'approved'})).status,401);
-  assert.equal((await request(path,student,{status:'approved'})).status,403);
-  assert.equal((await request(path,outsider,{status:'approved'})).status,404);
-  assert.equal((await prisma.document.findUnique({where:{id:doc.id}})).status,'pending');
-});
-test('malformed review status never silently approves',async () => {
-  for (const body of [{}, {status:'typo'}, {status:null}, {status:'pending'}, {status:'approved',extra:true}]) {
-    assert.equal((await request('/documents/'+doc.id+'/approve',admin,body)).status,400);
-    assert.equal((await prisma.document.findUnique({where:{id:doc.id}})).status,'pending');
+test('both approval endpoints are removed and cannot mutate legacy visibility', async () => {
+  for (const path of ['/documents/'+doc.id+'/approve', '/files/materials/'+doc.id+'/status']) {
+    for (const actor of [admin, reviewer, outsider, student]) {
+      assert.equal((await request(path,actor,{status:'approved'})).status,404);
+    }
   }
+  assert.equal((await prisma.document.findUnique({where:{id:doc.id}})).status,'pending');
+  assert.equal((await request('/documents/'+doc.id,admin,{status:'approved'},'PATCH')).status,400);
+  assert.equal((await request('/documents/'+doc.id,student,undefined,'GET')).status,403);
 });
-test('authorized document review supports rejection and reversal with attribution',async () => {
-  const path='/documents/'+doc.id+'/approve';
-  assert.equal((await request(path,reviewer,{status:'rejected'})).status,200);
-  assert.equal((await prisma.document.findUnique({where:{id:doc.id}})).status,'rejected');
-  assert.equal((await request(path,admin,{status:'approved'})).status,200);
-  const row=await prisma.document.findUnique({where:{id:doc.id}}); assert.equal(row.status,'approved'); assert.equal(row.approvedById,admin.id); assert.ok(row.approvedAt);
+test('retired capabilities and generic approval requests cannot recreate the workflow', async () => {
+  const catalog=await request('/access/catalog',admin,undefined,'GET');
+  assert.equal(JSON.stringify(catalog.data).includes('documents.review'),false);
+  for (const type of ['material','document_delete']) {
+    assert.equal((await request('/requests',rep,{type,title:'Obsolete approval'})).status,400);
+  }
+  assert.equal((await request('/documents',outsider,{title:'Forbidden publication',fileUrl:'https://example.invalid/file.pdf'})).status,201);
+  const noPermission=await makeUser('support');
+  assert.equal((await request('/documents',noPermission,{title:'No permission'})).status,403);
 });
 
 const material = (extra = {}) => ({ title:'Published by assigned Course Rep',fileName:'lecture.pdf',fileUrl:'https://example.invalid/lecture.pdf',source:'courseRep',programId:key+'-program',program:'Computer Science',department:'Computer Science',level:'100 Level',courseId:key+'-course',...extra });
-test('Course Rep upload publishes immediately even with autoPublish false and pending requested',async()=>{
+test('Course Rep upload publishes directly regardless of legacy status input',async()=>{
   const result=await request('/documents',rep,material({status:'pending'}));assert.equal(result.status,201,JSON.stringify(result.data));published=result.data.document;
   assert.equal(published.status,'approved');assert.equal(published.institutionId,institutions[0]);assert.equal(published.source,'courseRep');
   const read=await request('/documents/'+published.id,student,undefined,'GET');assert.equal(read.status,200);assert.equal(read.data.document.title,published.title);
@@ -124,4 +125,35 @@ test('rep announcements publish to the assigned institution feed and are immedia
   const posts=await request('/feed/course?program=Computer%20Science',student,undefined,'GET');assert.equal(posts.status,200);assert.ok(posts.data.posts.some(p=>p.id===result.data.announcement.id));
   assert.equal((await request('/announcements',student,{title:'Forbidden',body:'Student',audience:'department',program:'Computer Science',level:'100 Level'})).status,403);
   assert.equal((await request('/announcements',rep,{title:'Wrong scope',audience:'department',program:'Medicine',level:'100 Level'})).status,403);
+});
+
+test('rep deletion is direct, scoped, soft and remains recoverable',async()=>{
+  assert.equal((await request('/documents/'+published.id,student,undefined,'DELETE')).status,403);
+  await prisma.user.update({where:{id:rep.id},data:{courseRepMeta:{program:'Medicine',level:'100 Level'}}});
+  assert.equal((await request('/documents/'+published.id,rep,undefined,'DELETE')).status,403);
+  await prisma.user.update({where:{id:rep.id},data:{courseRepMeta:{program:'Computer Science',level:'100 Level'}}});
+  assert.equal((await request('/documents/'+published.id,rep,undefined,'DELETE')).status,204);
+  assert.equal((await request('/documents/'+published.id,student,undefined,'GET')).status,404);
+  const deleted=await prisma.document.findUnique({where:{id:published.id}});assert.ok(deleted.deletedAt);assert.equal(deleted.deletedById,rep.id);
+  assert.equal((await request('/files/materials/'+published.id+'/restore',admin,{})).status,200);
+  assert.equal((await request('/documents/'+published.id,student,undefined,'GET')).status,200);
+});
+
+test('course request drafts survive storage and reviewer loading without trusting client approval', async()=>{
+  const payload={courseDraft:{code:'CSC201',title:'Data structures',department:'Computer Science'}};
+  const result=await request('/requests',rep,{type:'course',title:'Add course',details:'Draft notes',payload,status:'approved',reviewedBy:admin.id,requesterRole:'admin'});
+  assert.equal(result.status,201);assert.equal(result.data.request.status,'pending');assert.equal(result.data.request.requesterRole,'courseRep');assert.equal(result.data.request.reviewedBy,null);
+  const listed=await request('/requests',admin,undefined,'GET');const row=listed.data.requests.find(r=>r.id===result.data.request.id);
+  assert.deepEqual(row.payload,payload);assert.equal(row.details,'Draft notes');
+});
+test('retired CGPA editor endpoints are gone',async()=>{
+  for(const [path,method] of [['/me/results','GET'],['/me/results/semester','PUT'],['/me/results/settings','PUT']]) {
+    assert.equal((await request(path,student,method==='GET'?undefined:{},method)).status,404);
+  }
+});
+
+test('data export retains archive arrays after runtime model retirement',async()=>{
+  const result=await request('/me/data-export',student,undefined,'GET');
+  assert.equal(result.status,200,JSON.stringify(result.data));
+  assert.ok(Array.isArray(result.data.results));assert.ok(Array.isArray(result.data.tests));
 });

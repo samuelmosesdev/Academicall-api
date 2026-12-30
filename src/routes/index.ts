@@ -133,10 +133,6 @@ router.put("/me/privacy", authenticate, meCtrl.savePrivacy);
 router.get("/me/blocks", authenticate, meCtrl.listBlocks);
 router.post("/me/blocks/:userId", authenticate, meCtrl.block);
 router.delete("/me/blocks/:userId", authenticate, meCtrl.unblock);
-router.get("/me/results", authenticate, meCtrl.listResults);
-router.put("/me/results/semester", authenticate, meCtrl.saveSemester);
-router.delete("/me/results/semester", authenticate, meCtrl.deleteSemester);
-router.put("/me/results/settings", authenticate, meCtrl.saveResultSettings);
 router.get("/me/data-export", authenticate, meCtrl.downloadMyData);
 router.get("/me/data-requests", authenticate, meCtrl.myDataRequests);
 router.post("/me/data-requests", authenticate, meCtrl.createDataRequest);
@@ -376,7 +372,6 @@ router.get("/access/staff", authenticate, requireCap("staff.manage", "users.view
 router.get("/files/summary", authenticate, requireCap("files.center"), filesCtrl.summary);
 router.get("/files/materials", authenticate, requireCap("files.center"), filesCtrl.listMaterials);
 router.post("/files/materials/:id/restore", authenticate, requireCap("files.center"), requireCap("documents.manage"), filesCtrl.restoreMaterial);
-router.post("/files/materials/:id/status", authenticate, requireCap("files.center"), requireCap("documents.review"), filesCtrl.setMaterialStatus);
 router.delete("/files/materials/:id", authenticate, requireCap("files.center"), requireCap("documents.manage"), filesCtrl.removeMaterial);
 router.get("/files/group", authenticate, requireCap("files.center"), filesCtrl.listGroupFiles);
 router.post("/files/group/:id/restore", authenticate, requireCap("files.center"), filesCtrl.restoreGroupFile);
@@ -423,7 +418,6 @@ router.post("/documents/:id/reactions", authenticate, docsCtrl.reactToDocument);
 router.get("/documents/:id", authenticate, docsCtrl.getDocument);
 router.post("/documents", authenticate, docsCtrl.createDocument);
 router.patch("/documents/:id", authenticate, docsCtrl.updateDocument);
-router.post("/documents/:id/approve", authenticate, requireCap("documents.review"), docsCtrl.approveDocument);
 router.delete("/documents/:id", authenticate, docsCtrl.deleteDocument);
 
 // Announcements and approval requests

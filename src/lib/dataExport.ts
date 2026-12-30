@@ -34,7 +34,7 @@ export async function exportUserData(userId: string) {
     prisma.houseReply.findMany({ where: { authorId: userId }, select: { threadId: true, body: true, createdAt: true, deletedAt: true } }),
     prisma.aspiration.findMany({ where: { userId }, include: { institution: { select: { name: true } } } }),
     prisma.utmeAttempt.findMany({ where: { userId }, select: { mode: true, style: true, subjects: true, total: true, correct: true, score: true, maxScore: true, durationSec: true, createdAt: true } }),
-    prisma.academicResult.findMany(by),
+    prisma.$queryRaw`SELECT * FROM academic_results WHERE "userId" = ${userId}`, // Archive-only: CGPA editor retired; table/data preserved.
     prisma.generalTestAttempt.findMany({ where: { userId }, include: { test: { select: { title: true } } } }),
     prisma.vaultFolder.findMany({ where: { userId }, select: { name: true, createdAt: true } }),
     prisma.vaultFile.findMany({ where: { userId }, select: { name: true, createdAt: true } as any }),

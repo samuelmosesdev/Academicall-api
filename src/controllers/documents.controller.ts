@@ -36,9 +36,8 @@ export async function listDocuments(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
   const courseId = req.query.courseId as string | undefined;
   const q = req.query.q as string | undefined;
-  const status = req.query.status as string | undefined;
   const staff = isStaff(req.user?.role);
-  const canReview = hasCap(req.user, "documents.review") || hasCap(req.user, "documents.manage");
+  const canManage = hasCap(req.user, "documents.manage");
   const requestedInstitution = String(req.query.institutionId || "").trim();
   const globalAccess = hasGlobalInstitutionAccess(req.user.role);
   const requester = globalAccess
@@ -72,14 +71,12 @@ export async function listDocuments(req: Request, res: Response) {
           : {}),
       ...(courseId ? { courseId } : {}),
       ...(q ? { title: { contains: q, mode: "insensitive" } } : {}),
-      ...(!canReview
+      ...(!canManage
         ? {
             status: "approved",
             AND: [{ OR: [{ source: null }, { source: { not: "personal" } }] }],
           }
-        : status
-          ? { status }
-          : {}),
+        : {}),
     },
     include: {
       uploadedBy: { select: { id: true, name: true, email: true } },
@@ -120,7 +117,7 @@ export async function getDocument(req: Request, res: Response) {
   ) {
     return res.status(404).json({ error: "Document not found" });
   }
-  if (!hasCap(req.user, "documents.review") && !hasCap(req.user, "documents.manage") && document.status !== "approved") {
+  if (!hasCap(req.user, "documents.manage") && document.status !== "approved") {
     return res.status(403).json({ error: "Material not yet approved" });
   }
   res.json({ document });
@@ -141,7 +138,6 @@ const createSchema = z.object({
   program: z.string().trim().min(1).optional().nullable(),
   programId: z.string().trim().min(1).optional().nullable(),
   level: z.string().optional().nullable(),
-  status: z.enum(["pending", "approved", "rejected"]).optional(),
   institutionId: z.string().min(1).optional(),
   folderId: z.string().min(1).optional().nullable(), // personal uploads only
 });
@@ -260,6 +256,7 @@ export async function createDocument(req: Request, res: Response) {
   try {
     const body = createSchema.parse(req.body);
     const staff = isStaff(req.user.role);
+    if (staff && !hasCap(req.user, "documents.manage")) return res.status(403).json({ error: "Material management permission required" });
     const isCourseRep = req.user.role === "courseRep";
     const isStudent = req.user.role === "user";
     if (isStudent && body.source && body.source !== "personal") return res.status(403).json({ error: "Students cannot publish programme materials" });
@@ -269,7 +266,7 @@ export async function createDocument(req: Request, res: Response) {
     }
     const uploader = await prisma.user.findUnique({
       where: { id: req.user.id },
-      select: { plan: true, courseRepMeta: true, autoPublish: true, institutionId: true, faculty: true },
+      select: { plan: true, courseRepMeta: true, institutionId: true, faculty: true },
     });
     if (!uploader) return res.status(401).json({ error: "User not found" });
     if (isPersonalUpload) {
@@ -334,9 +331,6 @@ export async function createDocument(req: Request, res: Response) {
       }
     }
     const { program: requestedProgram, programId: _programId, folderId: _folderId, ...documentBody } = body;
-    const status = isPersonalUpload || isCourseRep
-      ? "approved"
-      : body.status || (staff || uploader.autoPublish ? "approved" : "pending");
     const document = await prisma.document.create({
       data: {
         ...documentBody,
@@ -355,11 +349,7 @@ export async function createDocument(req: Request, res: Response) {
           : isCourseRep
             ? "courseRep"
             : body.source || "staff",
-        status,
-        ...(status === "approved" && !isPersonalUpload && !isCourseRep
-          ? { approvedById: req.user.id, approvedAt: new Date() }
-          : {}),
-        ...(isPersonalUpload || isCourseRep ? { approvedAt: new Date() } : {}),
+        status: "approved",
       },
     });
     broadcastMaterial(document, "created");
@@ -402,15 +392,15 @@ export async function updateDocument(req: Request, res: Response) {
     }).strict().safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
     if (existing.source === "courseRep" && parsed.data.fileUrl === null) return res.status(400).json({ error: "A programme material must keep its file URL" });
-    data = { ...parsed.data, ...(existing.source === "courseRep" ? { status: "approved", approvedAt: new Date() } : {}) };
+    data = parsed.data;
   } else if (isStaff(req.user.role)) {
+    if (Object.prototype.hasOwnProperty.call(req.body, "status")) {
+      return res.status(400).json({ error: "Document approval has been retired. Materials publish on upload." });
+    }
     const parsed = createSchema.partial().safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
-    if (Object.keys(parsed.data).some((key) => key !== "status") && !hasCap(req.user, "documents.manage")) {
+    if (!hasCap(req.user, "documents.manage")) {
       return res.status(403).json({ error: "You need the documents.manage permission to edit materials" });
-    }
-    if (parsed.data.status !== undefined && !hasCap(req.user, "documents.review")) {
-      return res.status(403).json({ error: "You need the documents.review permission to change material status" });
     }
     const { programId: _programId, ...documentData } = parsed.data;
     data = documentData;
@@ -441,26 +431,6 @@ export async function updateDocument(req: Request, res: Response) {
   res.json({ document });
 }
 
-export async function approveDocument(req: Request, res: Response) {
-  if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
-  if (!hasCap(req.user, "documents.review")) return res.status(403).json({ error: "Forbidden" });
-  const existing = await prisma.document.findUnique({ where: { id: String(req.params.id) } });
-  if (!existing || existing.deletedAt) return res.status(404).json({ error: "Document not found" });
-  if (!(await canAccessInstitution(req.user.id, req.user.role, existing.institutionId))) {
-    return res.status(404).json({ error: "Document not found" });
-  }
-  const parsed = z.object({ status: z.enum(["approved", "rejected"]) }).strict().safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
-  const { status } = parsed.data;
-  const document = await prisma.document.update({
-    where: { id: existing.id },
-    data: { status, approvedById: req.user.id, approvedAt: new Date() },
-  });
-  broadcastMaterial(existing, "deleted");
-  broadcastMaterial(document, "updated");
-  res.json({ document });
-}
-
 export async function deleteDocument(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
   const existing = await prisma.document.findUnique({ where: { id: String(req.params.id) } });
@@ -470,6 +440,14 @@ export async function deleteDocument(req: Request, res: Response) {
   }
   if (existing.uploadedById !== req.user.id && !isStaff(req.user.role)) return res.status(403).json({ error: "Forbidden" });
   if (existing.uploadedById !== req.user.id && !hasCap(req.user, "documents.manage")) return res.status(403).json({ error: "Forbidden" });
+  if (req.user.role === "courseRep" && existing.source === "courseRep") {
+    const rep = await prisma.user.findUnique({ where: { id: req.user.id }, select: { courseRepMeta: true, institutionId: true } });
+    const meta = rep?.courseRepMeta as { program?: string; level?: string } | null;
+    if (!meta?.program || !meta?.level || normalizeScope(existing.department) !== normalizeScope(meta.program)
+      || !levelsMatch(existing.level, meta.level) || institutionOf(rep) !== (existing.institutionId || DEFAULT_INSTITUTION_ID)) {
+      return res.status(403).json({ error: "This material is outside your current Course Rep assignment" });
+    }
+  }
   await prisma.document.update({ where: { id: existing.id }, data: { deletedAt: new Date(), deletedById: req.user.id } });
   broadcastMaterial(existing, "deleted");
   res.status(204).send();

@@ -219,7 +219,7 @@ export const acceptShare = handle(async (req, res) => {
   const now = new Date();
   const docCopy = (d: any, folderId: string | null) => ({
     title: d.title, description: d.description, fileUrl: d.fileUrl, thumbnailUrl: d.thumbnailUrl, fileName: d.fileName, fileSize: d.fileSize,
-    source: "personal", status: "approved", approvedAt: now, uploadedById: me.id, institutionId: recipient?.institutionId || null, folderId,
+    source: "personal", status: "approved", uploadedById: me.id, institutionId: recipient?.institutionId || null, folderId,
   });
   const saveCopy = (s: any, folderId: string | null) => ({ userId: me.id, materialId: s.materialId, title: s.title, url: s.url, meta: s.meta ?? undefined, folderId });
 

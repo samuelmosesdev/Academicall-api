@@ -244,8 +244,6 @@ const updateProfileSchema = z.object({
   settings: z.record(z.any()).optional().nullable(),
   profileComplete: z.boolean().optional(),
   uniqueId: z.string().optional(), // only allowed if currently null
-  canImportAI: z.boolean().optional(),
-  autoPublish: z.boolean().optional(),
   courseRepMeta: z.record(z.any()).nullable().optional(),
   customCourses: z.array(z.any()).optional(),
   institutionId: z.string().min(1).optional().nullable(),
@@ -327,8 +325,6 @@ export async function updateMe(req: Request, res: Response) {
           : generatedUniqueId
             ? { uniqueId: generatedUniqueId }
             : {}),
-          canImportAI: body.canImportAI,
-          autoPublish: body.autoPublish,
           ...(body.courseRepMeta !== undefined
             ? { courseRepMeta: body.courseRepMeta === null ? Prisma.JsonNull : body.courseRepMeta }
             : {}),

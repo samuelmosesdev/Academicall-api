@@ -2,7 +2,7 @@
  * Document Center — every upload on the platform in one place, so staff can
  * find, restore and tidy what students and reps have put up.
  *
- *  - Materials (course documents): active, pending, rejected and deleted.
+ *  - Materials (course documents): live and deleted, with legacy visibility retained.
  *  - Study-group files: images, videos and documents shared in groups,
  *    including ones that were deleted (kept in `archive`).
  *  - Vault (admins only): who uses it, how much, what's in the trash.
@@ -43,9 +43,8 @@ async function namesFor(ids: (string | null | undefined)[]) {
 
 // ── overview ─────────────────────────────────────────────────────────────────
 export const summary = handle(async (req, res) => {
-  const [active, pending, deletedDocs, groupFiles, groupDeleted] = await Promise.all([
+  const [active, deletedDocs, groupFiles, groupDeleted] = await Promise.all([
     prisma.document.count({ where: { deletedAt: null } }),
-    prisma.document.count({ where: { deletedAt: null, status: "pending" } }),
     prisma.document.count({ where: { deletedAt: { not: null } } }),
     prisma.studyGroupMessage.count({ where: { deletedAt: null, attachmentName: { not: null } } }),
     prisma.studyGroupMessage.count({ where: { deletedAt: { not: null }, attachmentName: { not: null } } }),
@@ -59,17 +58,15 @@ export const summary = handle(async (req, res) => {
     ]);
     vault = { users: acc, files: live._count, bytes: live._sum.size || 0, trash, trashDays: VAULT_TRASH_DAYS };
   }
-  res.json({ materials: { active, pending, deleted: deletedDocs }, groupFiles: { active: groupFiles, deleted: groupDeleted }, vault });
+  res.json({ materials: { active, deleted: deletedDocs }, groupFiles: { active: groupFiles, deleted: groupDeleted }, vault });
 });
 
 // ── materials ────────────────────────────────────────────────────────────────
 export const listMaterials = handle(async (req, res) => {
   const q = String(req.query.q || "").trim();
   const state = String(req.query.state || "active");
-  const status = String(req.query.status || "");
   const where: Prisma.DocumentWhereInput = {
     deletedAt: state === "deleted" ? { not: null } : null,
-    ...(status && state !== "deleted" ? { status } : {}),
     ...(req.query.userId ? { uploadedById: String(req.query.userId) } : {}),
     ...(q
       ? { OR: [
@@ -104,15 +101,6 @@ export const restoreMaterial = handle(async (req, res) => {
   const restored = await prisma.document.update({ where: { id: doc.id }, data: { deletedAt: null, deletedById: null } });
   await audit(req.user, "material.restore", { id: doc.id, label: doc.title }, { uploadedById: doc.uploadedById });
   res.json({ material: restored });
-});
-
-export const setMaterialStatus = handle(async (req, res) => {
-  const { status } = z.object({ status: z.enum(["pending", "approved", "rejected"]) }).parse(req.body || {});
-  const doc = await prisma.document.findUnique({ where: { id: String(req.params.id) } });
-  if (!doc || doc.deletedAt) throw new HttpError(404, "Material not found");
-  const updated = await prisma.document.update({ where: { id: doc.id }, data: { status, approvedById: req.user!.id, approvedAt: new Date() } });
-  await audit(req.user, `material.${status}`, { id: doc.id, label: doc.title });
-  res.json({ material: updated });
 });
 
 export const removeMaterial = handle(async (req, res) => {

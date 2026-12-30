@@ -4,6 +4,7 @@ import { prisma } from "../lib/prisma";
 import { hasCap } from "../lib/access";
 
 const requestSchema = z.object({
+  details: z.string().nullable().optional(), payload: z.record(z.any()).optional(),
   type: z.string().optional(), title: z.string().optional(), body: z.string().optional(),
   status: z.enum(["pending", "approved", "rejected"]).optional(), meta: z.any().optional(),
   requesterName: z.string().optional(), requesterEmail: z.string().optional(), requesterRole: z.string().optional(),
@@ -11,21 +12,33 @@ const requestSchema = z.object({
   reviewedAt: z.coerce.date().nullable().optional(), reviewedBy: z.string().nullable().optional(), reviewedByName: z.string().nullable().optional(), reviewNote: z.string().nullable().optional(),
 });
 
+// Preserve the live frontend's draft payload contract using the existing JSON metadata column.
+function requestView(request: any) {
+  return { ...request, payload: request.meta?.payload ?? null, details: request.body };
+}
+
 export async function listRequests(req: Request, res: Response) {
   const canReview = !!req.user && hasCap(req.user, "requests.review");
   const requests = await prisma.request.findMany({
     where: canReview ? undefined : { requesterUid: req.user!.id },
     orderBy: { createdAt: "desc" }, take: 200,
   });
-  res.json({ requests });
+  res.json({ requests: requests.map(requestView) });
 }
 
 export async function createRequest(req: Request, res: Response) {
   if (!req.user) return res.status(401).json({ error: "Unauthenticated" });
   try {
     const body = requestSchema.parse(req.body);
-    const request = await prisma.request.create({ data: { ...body, requesterUid: req.user.id } });
-    res.status(201).json({ request });
+    if (["material", "document_delete"].includes(body.type || "")) return res.status(400).json({ error: "Materials publish and delete directly; approval requests are retired." });
+    const { payload, details, ...fields } = body;
+    const request = await prisma.request.create({ data: {
+      ...fields, body: body.body ?? details,
+      meta: payload ? { ...(body.meta || {}), payload } : body.meta,
+      requesterUid: req.user.id, requesterName: req.user.name, requesterEmail: req.user.email, requesterRole: req.user.role,
+      status: "pending", reviewedAt: null, reviewedBy: null, reviewedByName: null, reviewNote: null,
+    } });
+    res.status(201).json({ request: requestView(request) });
   } catch (err) {
     if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors });
     res.status(500).json({ error: "Create failed" });
@@ -35,8 +48,16 @@ export async function createRequest(req: Request, res: Response) {
 export async function updateRequest(req: Request, res: Response) {
   try {
     const body = requestSchema.partial().parse(req.body);
-    const request = await prisma.request.update({ where: { id: String(req.params.id) }, data: body });
-    res.json({ request });
+    const existing = await prisma.request.findUnique({ where: { id: String(req.params.id) } });
+    if (!existing) return res.status(404).json({ error: "Request not found" });
+    if ([existing.type, body.type].some((type) => ["material", "document_delete"].includes(type || ""))) {
+      return res.status(400).json({ error: "This retired material request is read-only history." });
+    }
+    const request = await prisma.request.update({ where: { id: existing.id }, data: {
+      status: body.status, reviewNote: body.reviewNote,
+      reviewedAt: new Date(), reviewedBy: req.user!.id, reviewedByName: req.user!.name || req.user!.email,
+    } });
+    res.json({ request: requestView(request) });
   } catch (err) {
     if (err instanceof z.ZodError) return res.status(400).json({ error: err.errors });
     res.status(500).json({ error: "Update failed" });
